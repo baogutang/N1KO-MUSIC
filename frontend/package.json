@@ -58,7 +58,7 @@
     "qs": "^6.16.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "react-router-dom": "^7.18.1",
+    "react-router-dom": "^7.18.5",
     "tailwind-merge": "^2.4.0",
     "zustand": "^4.5.4"
   },
