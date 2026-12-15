@@ -528,6 +528,8 @@
   "settings.lyrics.fontSize": "字号大小",
   "settings.lyrics.fontSizeDesc": "全屏播放器中歌词的字体大小（14–36px）",
   "settings.lyrics.fontSizeAria": "歌词字号",
+  "settings.lyrics.showTranslation": "显示歌词翻译",
+  "settings.lyrics.showTranslationDesc": "歌词带译文时（如 Navidrome 歌词插件、网易云、QQ 音乐给的翻译），在每句原文下面小字显示",
   "settings.lyrics.useRemote": "启用远程歌词源",
   "settings.lyrics.useRemoteDesc": "通过上方自定义 API 获取 LRC 歌词，第一条显示设置",
   "settings.lyrics.preferRemote": "远程歌词优先",

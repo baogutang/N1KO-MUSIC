@@ -284,13 +284,21 @@ export function clearListeningEvents(serverId: string): void {
   notifyHistoryUpdated(serverId)
 }
 
+/** 正在进行（或已完成）的那次启动加载；改写全部历史前要等它，否则只改到一半 */
+let loading: Promise<void> | null = null
+
 /**
  * 启动时加载历史并完成 localStorage → IndexedDB 迁移。
  *
  * 迁移成功后删除 localStorage 里的历史键，直接把最多 1.5MB 的配额
  * 还给播放队列等仍然依赖 localStorage 的状态。
  */
-export async function initListeningHistory(): Promise<void> {
+export function initListeningHistory(): Promise<void> {
+  loading = loadListeningHistory()
+  return loading
+}
+
+async function loadListeningHistory(): Promise<void> {
   /**
    * 加载是异步的，期间用户可能已经开始听歌并写入了 memoryCache，
    * 所有赋值路径都必须与既有内存副本合并，不能直接覆盖。
@@ -383,10 +391,44 @@ export async function importListeningEvents(
   return changed.length
 }
 
+/**
+ * 把某个来源的全部收听记录里的歌换一遍（服务器换了 ID 编码时把旧 ID 改成新的）。
+ * mapSong 返回原对象表示不用改。会先等启动加载跑完，免得只改到内存里已有的那一半。
+ * 返回改了几条。
+ */
+export async function remapListeningEventSongs(
+  serverId: string,
+  mapSong: (song: Song) => Song,
+): Promise<number> {
+  if (loading) await loading.catch(() => {})
+  const events = currentEvents(serverId)
+  const changed: ListeningEvent[] = []
+  const next = events.map(event => {
+    if (event.serverId !== serverId) return event
+    const song = mapSong(event.song)
+    if (song === event.song) return event
+    const updated = { ...event, song }
+    changed.push(updated)
+    return updated
+  })
+  if (!changed.length) return 0
+  memoryCache = next
+
+  if (usingLocalStorageFallback || !isHistoryDbAvailable()) {
+    writeAll(next)
+  } else if (!(await putEvents(changed))) {
+    log.warn('History', '改写后的记录未能写入 IndexedDB，回退到 localStorage 快照')
+    writeAll(next)
+  }
+  notifyHistoryUpdated(serverId)
+  return changed.length
+}
+
 /** 仅供测试：重置模块级缓存 */
 export function resetListeningHistoryCache(): void {
   memoryCache = null
   usingLocalStorageFallback = false
+  loading = null
 }
 
 export function getScrobbleThreshold(durationSeconds: number): number {

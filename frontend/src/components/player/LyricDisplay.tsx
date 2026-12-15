@@ -193,6 +193,7 @@ export const LyricDisplay = memo(function LyricDisplay({
 
   // 歌词字号设置（14–36px）仍然生效，基准改为衬线
   const lyricsFontSize = useSettingsStore(s => s.lyricsFontSize)
+  const showTranslation = useSettingsStore(s => s.lyricsShowTranslation)
 
   // 展示用文本：剥离逐字时间戳残留；纯时间行（清洗后为空）显示 ♪ 占位
   const displayTexts = useMemo(
@@ -413,6 +414,7 @@ export const LyricDisplay = memo(function LyricDisplay({
               activeRef={isActive ? activeLineRef : undefined}
               onSelect={handleLineClick}
               line={row.line}
+              translation={showTranslation ? row.line.translation : undefined}
             />
           )
         })}
@@ -447,6 +449,7 @@ const LyricRow = memo(function LyricRow({
   activeRef,
   onSelect,
   line,
+  translation,
 }: {
   text: string
   /** null：跟随容器的字号（全屏按设置放大） */
@@ -462,6 +465,8 @@ const LyricRow = memo(function LyricRow({
   activeRef?: React.RefObject<HTMLParagraphElement>
   onSelect: (line: LyricLine) => void
   line: LyricLine
+  /** 这一句的译文：跟在原文下面、小一号淡一点，不参与逐字填色 */
+  translation?: string
 }) {
   // 全屏、有逐字时间的行一直按词排（不只是唱到的时候）：不然换成当前行那一下折行位置会变，整列跟着跳
   const tokens = useMemo(
@@ -531,6 +536,16 @@ const LyricRow = memo(function LyricRow({
     >
       {body}
       {wiping && line.words && <WordWipe words={line.words} />}
+      {translation && (
+        <span
+          className={cn(
+            'lyric-trans block font-medium tracking-normal opacity-70',
+            stage ? 'mt-[0.3em] text-[0.6em] leading-[1.35]' : 'mt-1 text-[12px] leading-[1.4]',
+          )}
+        >
+          {spaceCJK(translation)}
+        </span>
+      )}
     </p>
   )
 })

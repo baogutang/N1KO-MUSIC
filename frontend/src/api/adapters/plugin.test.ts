@@ -159,6 +159,25 @@ describe('搜索与歌词', () => {
     expect(lyrics?.lines).toHaveLength(2)
     expect(lyrics?.lines[0]).toMatchObject({ time: 1000, text: '第一行' })
   })
+
+  it('插件给的译文（网易 tlyric）按时间挂到原文行上', async () => {
+    const adapter = new PluginAdapter({
+      serverId: 'srv', manifest: makeManifest(),
+      host: makeFakeHost({
+        search: async () => ({ isEnd: true, data: [music('s1', '歌')] }),
+        getLyric: async () => ({
+          rawLrc: '[00:01.00]Hello\n[00:05.00]World',
+          translation: '[by:x]\n[00:01.00]你好\n[00:05.00]世界',
+        }),
+      }),
+    })
+    await adapter.searchAll('歌')
+    const lyrics = await adapter.getLyrics('s1')
+    expect(lyrics?.lines).toEqual([
+      { time: 1000, text: 'Hello', translation: '你好' },
+      { time: 5000, text: 'World', translation: '世界' },
+    ])
+  })
 })
 
 describe('歌单', () => {

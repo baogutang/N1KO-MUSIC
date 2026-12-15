@@ -8,7 +8,7 @@
  */
 
 import type { ServerConfig, MusicServerAdapter } from './types'
-import { SubsonicAdapter } from './adapters/subsonic'
+import { SubsonicAdapter, type SubsonicServerInfo } from './adapters/subsonic'
 import { JellyfinAdapter } from './adapters/jellyfin'
 import { EmbyAdapter } from './adapters/emby'
 import { WebDavAdapter } from './adapters/webdav'
@@ -48,7 +48,10 @@ export function getAdapterRegistryVersion(): number {
 /**
  * 根据服务器配置创建适配器实例
  */
-export function createAdapter(config: ServerConfig): MusicServerAdapter {
+export function createAdapter(
+  config: ServerConfig,
+  hooks: { onServerInfo?: (info: SubsonicServerInfo) => void } = {},
+): MusicServerAdapter {
   switch (config.type) {
     case 'subsonic':
     case 'navidrome':
@@ -58,6 +61,10 @@ export function createAdapter(config: ServerConfig): MusicServerAdapter {
         token: config.token,
         salt: config.salt ?? '',
         serverId: config.id,
+        // 上次认出来的产品与版本：决定一开始就要不要换算 Navidrome 的旧 ID
+        serverProduct: config.serverProduct,
+        serverVersion: config.version,
+        onServerInfo: hooks.onServerInfo,
       })
 
     case 'jellyfin':

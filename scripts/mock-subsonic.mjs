@@ -177,6 +177,15 @@ const LYRICS = [
   [136, '风吹过处 皆留痕'], [150, '而我们 仍在路上'],
 ]
 
+/** 第二张专辑（so-2-*）在 enhanced=true 时多给一层译文（歌词 v2 的 kind=translation），验收译文显示用 */
+const LYRICS_EN = [
+  'The platform wind scatters the dusk', 'Singing the story to those heading home late', 'Right here, right now, the freest soul',
+  "Don't wait for the clock", 'To turn past youth before you ask', 'Why there was no time to love someone',
+  'Rewrite the script', "Whose standard? Don't care, won't listen, won't ask", 'Go witness every youth',
+  'Every play, every poem', 'Every world in color', 'Spinning on my own, a free soul',
+  'Wherever the wind passes, it leaves a trace', 'And we are still on the road',
+]
+
 /**
  * 第一张专辑（so-1-*）的歌词带逐字时间：把每个字的开始时间写成增强 LRC 的 <mm:ss.xx> 标签
  * 塞在 value 里——Navidrome 对内嵌了增强 LRC 的歌就是这么交回来的。验收播放页的逐字填色用；
@@ -324,7 +333,7 @@ const handlers = {
 
   getOpenSubsonicExtensions: () => ok({
     openSubsonicExtensions: [
-      { name: 'songLyrics', versions: [1] },
+      { name: 'songLyrics', versions: [1, 2] },
       { name: 'transcodeOffset', versions: [1] },
     ],
   }),
@@ -486,7 +495,15 @@ const handlers = {
             start: start * 1000,
             value: song.id.startsWith('so-1-') ? withWordTags(start, value, LYRICS[i + 1]?.[0] ?? start + 8) : value,
           })),
-        }],
+          ...(q.enhanced === 'true' ? { kind: 'main' } : {}),
+        },
+        ...(q.enhanced === 'true' && song.id.startsWith('so-2-')
+          ? [{
+              displayArtist: song.artist, displayTitle: song.title, lang: 'eng', kind: 'translation',
+              offset: 0, synced: true,
+              line: LYRICS.map(([start], i) => ({ start: start * 1000, value: LYRICS_EN[i] })),
+            }]
+          : [])],
       },
     })
   },

@@ -528,6 +528,8 @@
   "settings.lyrics.fontSize": "Font size",
   "settings.lyrics.fontSizeDesc": "Lyric size in the full-screen player (14–36px)",
   "settings.lyrics.fontSizeAria": "Lyric font size",
+  "settings.lyrics.showTranslation": "Show lyric translations",
+  "settings.lyrics.showTranslationDesc": "When lyrics come with a translation (Navidrome lyric plugins, NetEase, QQ Music), show it in small type under each line",
   "settings.lyrics.useRemote": "Use a remote lyrics source",
   "settings.lyrics.useRemoteDesc": "Fetches LRC lyrics through the custom API above, showing the first match",
   "settings.lyrics.preferRemote": "Prefer remote lyrics",

@@ -218,3 +218,123 @@ export function parseLrc(text: string): LyricLine[] {
   }
   return lines
 }
+
+/** OpenSubsonic 歌词 v2 的一个逐字片段（cueLine.cue）；偏移是 cueLine.value 的 UTF-8 字节，首尾都含 */
+export interface StructuredCue {
+  start?: number
+  end?: number
+  value?: string
+  byteStart?: number
+  byteEnd?: number
+}
+
+/**
+ * OpenSubsonic 歌词 v2 的 cueLine → 逐字时间（Navidrome 0.65 把增强 LRC 的逐字标签
+ * 解析进 cue、从 line.value 里删掉了，不走这条就拿不到逐字）。
+ *
+ * 每个词的文字按字节偏移从 value 里切：从它的 byteStart 切到下一个 cue 的 byteStart，
+ * 中间没有计时的空格、标点就留在前一个词的词尾，与 parseWordTags 的约定一致。
+ * 偏移越界、不递增、切出半个字，或者时间倒退，都整行不出 words（退回整行高亮）。
+ * 返回的 time 没减 offset，由调用方自己减。
+ */
+export function parseCueWords(
+  value: string,
+  cues: readonly StructuredCue[],
+  nextLineTimeMs?: number,
+): { text: string; words?: LyricWord[] } {
+  const text = normalizeText(value)
+  const timed = cues.filter(c => typeof c.start === 'number' && Number.isFinite(c.start))
+  if (!text || !timed.length || typeof TextEncoder === 'undefined') return { text }
+
+  const bytes = new TextEncoder().encode(value)
+  const decoder = new TextDecoder('utf-8', { fatal: true })
+  let prevByte = -1
+  for (const cue of timed) {
+    const b = cue.byteStart
+    if (typeof b !== 'number' || !Number.isInteger(b) || b <= prevByte || b >= bytes.length) return { text }
+    prevByte = b
+  }
+
+  const segments: Array<{ time: number; end?: number; text: string }> = []
+  try {
+    for (let i = 0; i < timed.length; i++) {
+      const from = i === 0 ? 0 : timed[i].byteStart!
+      const to = i + 1 < timed.length ? timed[i + 1].byteStart! : bytes.length
+      segments.push({
+        time: timed[i].start!,
+        end: typeof timed[i].end === 'number' ? timed[i].end : undefined,
+        text: decoder.decode(bytes.subarray(from, to)),
+      })
+    }
+  } catch {
+    // 偏移切在一个字的中间
+    return { text }
+  }
+
+  const kept: typeof segments = []
+  for (const seg of segments) {
+    if (kept.length && seg.time < kept[kept.length - 1].time) return { text }
+    if (seg.text.trim()) kept.push({ ...seg })
+    else if (seg.text && kept.length) kept[kept.length - 1].text += seg.text
+  }
+  if (!kept.length) return { text }
+  // 开头那段只有空白（全是没计时的前导空格）：并进第一个词前面没有意义，去掉
+  kept[0].text = kept[0].text.replace(/^\s+/, '')
+
+  const words: LyricWord[] = kept.map((seg, i) => {
+    const next = kept[i + 1]?.time
+    const end = seg.end ?? next
+    return {
+      time: seg.time,
+      duration: end !== undefined ? Math.max(1, end - seg.time) : openEndDuration(seg.time, nextLineTimeMs),
+      text: seg.text,
+    }
+  })
+  return { text, words }
+}
+
+/** 翻译行与原文行开始时间最多差多少还算同一句 */
+const TRANSLATION_MATCH_MS = 600
+
+/**
+ * 把一层翻译挂到原文的行上（LyricLine.translation）。
+ *
+ * 两层各自独立（OpenSubsonic v2 明说不保证一一对齐），所以按时间配：每句翻译找开始时间
+ * 最近、且还没配上的原文行，差得太远就丢掉。都没有时间戳时只在行数一样时按顺序配。
+ * 和原文一字不差的「翻译」（纯音乐占位、本来就是中文）不挂。不改入参。
+ */
+export function attachTranslations(main: LyricLine[], translation: LyricLine[]): LyricLine[] {
+  const layer = translation.filter(l => l.text.trim())
+  if (!main.length || !layer.length) return main
+  const out = main.map(l => ({ ...l }))
+  const put = (line: LyricLine, text: string) => {
+    const clean = text.trim()
+    if (clean && clean !== line.text.trim()) line.translation = clean
+  }
+
+  const synced = main.some(l => l.time > 0) && layer.some(l => l.time > 0)
+  if (!synced) {
+    if (layer.length !== out.length) return main
+    out.forEach((line, i) => put(line, layer[i].text))
+    return out
+  }
+
+  const taken = new Set<number>()
+  for (const t of layer) {
+    let best = -1
+    let bestDiff = Infinity
+    for (let i = 0; i < out.length; i++) {
+      if (taken.has(i)) continue
+      const diff = Math.abs(out[i].time - t.time)
+      if (diff < bestDiff) {
+        best = i
+        bestDiff = diff
+      }
+    }
+    if (best >= 0 && bestDiff <= TRANSLATION_MATCH_MS) {
+      taken.add(best)
+      put(out[best], t.text)
+    }
+  }
+  return out
+}

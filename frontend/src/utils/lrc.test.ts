@@ -5,7 +5,7 @@
  * [offset:] 应用、逐字标签剥离、元数据过滤、按时间排序。
  */
 import { describe, expect, it } from 'vitest'
-import { parseLrc, parseWordTags } from '@/utils/lrc'
+import { attachTranslations, parseCueWords, parseLrc, parseWordTags } from '@/utils/lrc'
 import type { LyricLine } from '@/api/types'
 
 describe('parseLrc', () => {
@@ -196,5 +196,58 @@ describe('parseWordTags（给适配器用）', () => {
 
   it('畸形标签：只给干净文本', () => {
     expect(parseWordTags('<00:02.000>a<00:01.000>b', 2_000)).toEqual({ text: 'ab' })
+  })
+})
+
+describe('attachTranslations', () => {
+  const l = (time: number, text: string): LyricLine => ({ time, text })
+
+  it('按时间就近配，差得太远的丢掉，不改入参', () => {
+    const main = [l(1000, 'a'), l(3000, 'b'), l(9000, 'c')]
+    const out = attachTranslations(main, [l(1200, '甲'), l(3000, '乙'), l(6000, '远')])
+    expect(out.map(x => x.translation)).toEqual(['甲', '乙', undefined])
+    expect(main.every(x => !('translation' in x))).toBe(true)
+  })
+
+  it('同一时间的两行原文：翻译各配一行，不叠到同一行上', () => {
+    const out = attachTranslations([l(1000, 'a'), l(1000, 'b')], [l(1000, '甲'), l(1000, '乙')])
+    expect(out.map(x => x.translation)).toEqual(['甲', '乙'])
+  })
+
+  it('和原文一样的「翻译」、空行不挂', () => {
+    const out = attachTranslations([l(1000, '中文'), l(2000, 'x')], [l(1000, '中文'), l(2000, '  ')])
+    expect(out.map(x => x.translation)).toEqual([undefined, undefined])
+  })
+
+  it('都没有时间戳：行数一样按顺序配，不一样就不配', () => {
+    expect(attachTranslations([l(0, 'a'), l(0, 'b')], [l(0, '甲'), l(0, '乙')]).map(x => x.translation))
+      .toEqual(['甲', '乙'])
+    const main = [l(0, 'a'), l(0, 'b')]
+    expect(attachTranslations(main, [l(0, '甲')])).toBe(main)
+  })
+})
+
+describe('parseCueWords（OpenSubsonic 歌词 v2 的 cueLine）', () => {
+  it('没计时的前导文字并进第一个词，空格 cue 并进前一个词', () => {
+    const r = parseCueWords('(Oh) love me', [
+      { start: 1000, byteStart: 5 },
+      { start: 1400, byteStart: 9 },
+      { start: 1500, byteStart: 10 },
+    ], 3000)
+    expect(r.text).toBe('(Oh) love me')
+    // 空格 cue 并进 love 的词尾，love 一直亮到 me 开始；me 是最后一个词，按下一行补时长
+    expect(r.words).toEqual([
+      { time: 1000, duration: 500, text: '(Oh) love ' },
+      { time: 1500, duration: 1500, text: 'me' },
+    ])
+  })
+
+  it('偏移不递增或越界：不出 words', () => {
+    expect(parseCueWords('ab', [{ start: 1, byteStart: 1 }, { start: 2, byteStart: 0 }]).words).toBeUndefined()
+    expect(parseCueWords('ab', [{ start: 1, byteStart: 5 }]).words).toBeUndefined()
+  })
+
+  it('时间倒退：不出 words', () => {
+    expect(parseCueWords('ab', [{ start: 5, byteStart: 0 }, { start: 1, byteStart: 1 }]).words).toBeUndefined()
   })
 })

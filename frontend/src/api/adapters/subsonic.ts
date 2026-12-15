@@ -6,10 +6,16 @@
  */
 
 import axios, { type AxiosInstance } from 'axios'
-import { parseLrc, parseWordTags } from '@/utils/lrc'
+import { attachTranslations, parseCueWords, parseLrc, parseWordTags, type StructuredCue } from '@/utils/lrc'
+import { getLocale } from '@/i18n'
 import { lanMediaUrl } from '@/lib/lanMedia'
 import { httpStatus, pluginErrorCode } from '@/services/errors'
 import md5 from 'md5'
+import {
+  canonicalNavidromeCoverArtId,
+  canonicalNavidromeId,
+  usesCanonicalNavidromeIds,
+} from '@/api/navidromeIds'
 import type {
   MusicServerAdapter,
   ServerType,
@@ -25,6 +31,7 @@ import type {
   SearchSection,
   Lyrics,
   LyricLine,
+  LyricWord,
   ListParams,
   PageResult,
   SongExtras,
@@ -153,14 +160,98 @@ async function mapWithConcurrency<T, R>(
   return results
 }
 
+/** OpenSubsonic 的一份结构化歌词（v1 字段 + v2 的 kind / cueLine / line.end） */
+interface StructuredLyricsEntry {
+  displayArtist?: string
+  displayTitle?: string
+  lang?: string
+  offset?: number
+  synced?: boolean
+  /** v2：main / translation / pronunciation；v1 服务器不给 */
+  kind?: string
+  line?: Array<{ start?: number; end?: number; value?: string }>
+  /** v2：逐字时间，index 指向 line 的下标；同一行有多个演唱者时一行会有几条，主唱在前 */
+  cueLine?: Array<{ index?: number; start?: number; end?: number; value?: string; cue?: StructuredCue[] }>
+}
+
+/** 一份结构化歌词 → 行：offset 正值表示提前显示，时间戳减去它；逐字时间优先取 cueLine */
+function structuredLines(entry: StructuredLyricsEntry): LyricLine[] {
+  const offset = entry.offset ?? 0
+  const rawLines = entry.line ?? []
+  const cueByLine = new Map<number, NonNullable<StructuredLyricsEntry['cueLine']>[number]>()
+  for (const cl of entry.cueLine ?? []) {
+    if (typeof cl.index === 'number' && !cueByLine.has(cl.index)) cueByLine.set(cl.index, cl)
+  }
+  return rawLines.map((l, i) => {
+    const start = l.start !== undefined && l.start !== null ? l.start : undefined
+    const value = l.value ?? ''
+    // start 单位是毫秒；offset 正值表示歌词提前显示 → 时间戳**减去**偏移
+    // （阶段 4.2 修正符号：原先的加号把「提前」唱成了「推后」）
+    const line: LyricLine = { time: start !== undefined ? Math.max(0, start - offset) : 0, text: value }
+    let j = i + 1
+    while (j < rawLines.length && !((rawLines[j].start ?? -1) > (start ?? 0))) j++
+    const nextStart = rawLines[j]?.start ?? undefined
+
+    let parsed: { text: string; words?: LyricWord[] } | null = null
+    const cueLine = cueByLine.get(i)
+    // 只认盖满整行的那条（一行里几个演唱者各有一条时，第一条只是主唱那几个字，
+    // 拿它逐字会把和声的字弄丢）。Navidrome 的 line.start 带 omitempty：0 毫秒开头的
+    // 那一行没有 start，照样按 0 算
+    const squash = (t: string) => t.replace(/\s+/g, ' ').trim()
+    if (cueLine?.cue?.length && (cueLine.value === undefined || squash(cueLine.value) === squash(value))) {
+      parsed = parseCueWords(cueLine.value ?? value, cueLine.cue, l.end ?? nextStart)
+      if (!parsed.words) parsed = null
+    }
+    // value 里可能残留增强 LRC 的逐字标签 <mm:ss.xx>（老版本 Navidrome）：解析成 words，
+    // text 换成干净文本；不带标签的行保持原样
+    if (!parsed && /<\d{1,3}:\d/.test(value)) parsed = parseWordTags(value, start ?? 0, nextStart)
+    if (!parsed) return line
+    line.text = parsed.text
+    if (parsed.words) line.words = parsed.words.map(w => ({ ...w, time: Math.max(0, w.time - offset) }))
+    return line
+  }).filter(l => l.text)
+}
+
+/**
+ * 挑一层翻译：先找和界面语言同一语种的（中文界面挑 zh*），没有就取第一层。
+ * 和原文同一语种的不算翻译。
+ */
+function pickTranslation(
+  list: StructuredLyricsEntry[],
+  main: StructuredLyricsEntry,
+): StructuredLyricsEntry | undefined {
+  const lang = (l?: string) => (l ?? '').toLowerCase().split(/[-_]/)[0]
+  const mainLang = lang(main.lang)
+  const candidates = list.filter(l => l.kind === 'translation' && (l.line?.length ?? 0) > 0
+    && !(mainLang && mainLang !== 'xxx' && mainLang !== 'und' && lang(l.lang) === mainLang))
+  if (!candidates.length) return undefined
+  const ui = lang(getLocale())
+  return candidates.find(l => lang(l.lang) === ui) ?? candidates[0]
+}
+
 /** Subsonic 响应外层结构 */
 interface SubsonicResponse<T = unknown> {
   'subsonic-response': {
     status: 'ok' | 'failed'
     version: string
+    /** OpenSubsonic：服务器产品名（如 navidrome）与它自己的版本号 */
+    type?: string
+    serverVersion?: string
     error?: { code: number; message: string }
   } & T
 }
+
+/** 从响应里认出来的服务器产品与版本，交给 serverStore 落盘 */
+export interface SubsonicServerInfo {
+  product: string
+  version: string
+}
+
+/**
+ * 这些参数装的是条目 ID（歌、专辑、歌手、歌单、播放队列）。
+ * 服务器是新 ID 的 Navidrome 时一律换算：换算对新 ID 恒等，只会把盘上残留的旧 ID 换过来。
+ */
+const ITEM_ID_PARAMS = ['id', 'songId', 'songIdToAdd', 'current', 'playlistId', 'albumId', 'artistId'] as const
 
 export class SubsonicAdapter implements MusicServerAdapter {
   readonly type: ServerType = 'subsonic'
@@ -171,13 +262,32 @@ export class SubsonicAdapter implements MusicServerAdapter {
   private salt: string
   /** 所属 ServerConfig.id，映射进每条数据的 serverId（跨源分域的根基）*/
   private serverId: string
+  /** 上次认出来的服务器产品与版本（构造时取 ServerConfig 里存的，之后每个响应都会更新） */
+  private serverProduct?: string
+  private serverVersion?: string
+  /** 服务器是 Navidrome ≥ 0.64：发出去的条目 ID 都要换算成新编码 */
+  private canonicalIds = false
+  private onServerInfo?: (info: SubsonicServerInfo) => void
 
-  constructor(config: { url: string; username: string; token: string; salt: string; serverId: string }) {
+  constructor(config: {
+    url: string
+    username: string
+    token: string
+    salt: string
+    serverId: string
+    serverProduct?: string
+    serverVersion?: string
+    onServerInfo?: (info: SubsonicServerInfo) => void
+  }) {
     this.baseUrl = config.url.replace(/\/$/, '')
     this.username = config.username
     this.token = config.token
     this.salt = config.salt
     this.serverId = config.serverId
+    this.serverProduct = config.serverProduct
+    this.serverVersion = config.serverVersion
+    this.canonicalIds = usesCanonicalNavidromeIds(config.serverProduct, config.serverVersion)
+    this.onServerInfo = config.onServerInfo
 
     this.client = axios.create({
       baseURL: `${this.baseUrl}/rest`,
@@ -193,7 +303,7 @@ export class SubsonicAdapter implements MusicServerAdapter {
 
   /** 构建 Subsonic API 公共参数 */
   private buildParams(extra: Record<string, unknown> = {}): Record<string, unknown> {
-    return {
+    const params: Record<string, unknown> = {
       u: this.username,
       t: this.token,
       s: this.salt,
@@ -201,6 +311,45 @@ export class SubsonicAdapter implements MusicServerAdapter {
       c: CLIENT_NAME,
       f: 'json',
       ...extra,
+    }
+    if (this.canonicalIds) {
+      for (const key of ITEM_ID_PARAMS) {
+        const value = params[key]
+        if (typeof value === 'string') params[key] = canonicalNavidromeId(value)
+        else if (Array.isArray(value)) {
+          params[key] = value.map(v => (typeof v === 'string' ? canonicalNavidromeId(v) : v))
+        }
+      }
+    }
+    return params
+  }
+
+  /** 发给服务器的条目 ID：新 ID 的 Navidrome 上把旧 ID 换算过来，其余原样 */
+  private itemId(id: string): string {
+    return this.canonicalIds ? canonicalNavidromeId(id) : id
+  }
+
+  /** 服务器现在是什么（产品、版本）；还没问到过是 undefined */
+  getServerInfo(): SubsonicServerInfo | undefined {
+    return this.serverProduct && this.serverVersion
+      ? { product: this.serverProduct, version: this.serverVersion }
+      : undefined
+  }
+
+  /**
+   * 每个响应都带 type / serverVersion（OpenSubsonic）：记下来，变了才通知。
+   * 服务器原地升级、回滚都靠这里跟上，不用重新登录。
+   */
+  private noteServerInfo(data: { type?: unknown; serverVersion?: unknown } | undefined): void {
+    if (!data || typeof data.type !== 'string' || typeof data.serverVersion !== 'string') return
+    if (data.type === this.serverProduct && data.serverVersion === this.serverVersion) return
+    this.serverProduct = data.type
+    this.serverVersion = data.serverVersion
+    this.canonicalIds = usesCanonicalNavidromeIds(data.type, data.serverVersion)
+    try {
+      this.onServerInfo?.({ product: data.type, version: data.serverVersion })
+    } catch {
+      // 落盘失败不该连累这次请求
     }
   }
 
@@ -232,6 +381,7 @@ export class SubsonicAdapter implements MusicServerAdapter {
       signal,
     })
     const data = response.data['subsonic-response']
+    this.noteServerInfo(data)
     if (data.status === 'failed') {
       throw SubsonicAdapter.subsonicFailure(data.error)
     }
@@ -244,6 +394,7 @@ export class SubsonicAdapter implements MusicServerAdapter {
       params: this.buildParams(params),
     })
     const data = response.data['subsonic-response']
+    this.noteServerInfo(data)
     if (data.status === 'failed') {
       throw SubsonicAdapter.subsonicFailure(data.error)
     }
@@ -309,6 +460,7 @@ export class SubsonicAdapter implements MusicServerAdapter {
       if (response.status === 401 || response.status === 403) return 'unauthorized'
       if (response.status >= 400) return 'unreachable'
       const data = response.data?.['subsonic-response']
+      this.noteServerInfo(data)
       if (data?.status === 'ok') return 'ok'
       // 40 = wrong username or password，41/42/43/44 是各种令牌/API key 问题
       const code = data?.error?.code
@@ -508,7 +660,7 @@ export class SubsonicAdapter implements MusicServerAdapter {
     )
 
     const streamParams: Record<string, string> = {
-      id: songId,
+      id: this.itemId(songId),
       ...authEntries,
       maxBitRate: String(maxBitrate),
     }
@@ -572,7 +724,8 @@ export class SubsonicAdapter implements MusicServerAdapter {
   }
 
   getCoverUrl(id: string, size = 300): string {
-    const coverId = this.normalizeCoverArtId(id)
+    const normalized = this.normalizeCoverArtId(id)
+    const coverId = this.canonicalIds ? canonicalNavidromeCoverArtId(normalized) : normalized
     // getCoverArt 返回二进制图片，不需要 f（API 响应格式）参数
     const { f: _, ...authParams } = this.buildParams()
     const params = new URLSearchParams({
@@ -586,43 +739,24 @@ export class SubsonicAdapter implements MusicServerAdapter {
   }
 
   async getLyrics(songId: string, title?: string, artist?: string): Promise<Lyrics | null> {
-    // 优先使用 OpenSubsonic 扩展接口 getLyricsBySongId（返回带时间戳的结构化歌词）
+    // 优先使用 OpenSubsonic 扩展接口 getLyricsBySongId（返回带时间戳的结构化歌词）。
+    // enhanced=true 是歌词 v2：多给翻译层（kind=translation）和逐字时间（cueLine）；
+    // 不认识这个参数的服务器照旧回 v1，不受影响
     try {
       const extData = await this.request<{
-        lyricsList?: {
-          structuredLyrics?: Array<{
-            displayArtist?: string
-            displayTitle?: string
-            lang?: string
-            offset?: number
-            synced?: boolean
-            line?: Array<{ start?: number; value?: string }>
-          }>
-        }
-      }>('/getLyricsBySongId', { id: songId })
+        lyricsList?: { structuredLyrics?: StructuredLyricsEntry[] }
+      }>('/getLyricsBySongId', { id: songId, enhanced: true })
 
       const list = extData.lyricsList?.structuredLyrics ?? []
-      if (list.length > 0) {
+      // 没有 kind 的是 v1 服务器给的，算原文
+      const mains = list.filter(l => !l.kind || l.kind === 'main')
+      const pool = mains.length ? mains : list
+      if (pool.length > 0) {
         // 优先取 synced=true 的歌词，否则取第一个
-        const preferred = list.find(l => l.synced) ?? list[0]
-        const offset = preferred.offset ?? 0
-        const rawLines = preferred.line ?? []
-        const lines: LyricLine[] = rawLines.map((l, i) => {
-          const start = l.start !== undefined && l.start !== null ? l.start : undefined
-          const value = l.value ?? ''
-          // start 单位是毫秒；offset 正值表示歌词提前显示 → 时间戳**减去**偏移
-          // （阶段 4.2 修正符号：原先的加号把「提前」唱成了「推后」）
-          const line: LyricLine = { time: start !== undefined ? Math.max(0, start - offset) : 0, text: value }
-          // value 里可能残留增强 LRC 的逐字标签 <mm:ss.xx>：解析成 words，text 换成干净文本；
-          // 不带标签的行保持原样
-          if (!/<\d{1,3}:\d/.test(value)) return line
-          let j = i + 1
-          while (j < rawLines.length && !((rawLines[j].start ?? -1) > (start ?? 0))) j++
-          const parsed = parseWordTags(value, start ?? 0, rawLines[j]?.start ?? undefined)
-          line.text = parsed.text
-          if (parsed.words) line.words = parsed.words.map(w => ({ ...w, time: Math.max(0, w.time - offset) }))
-          return line
-        }).filter(l => l.text)
+        const preferred = pool.find(l => l.synced) ?? pool[0]
+        let lines = structuredLines(preferred)
+        const translation = pickTranslation(list, preferred)
+        if (translation) lines = attachTranslations(lines, structuredLines(translation))
         return {
           songId,
           title: preferred.displayTitle,

@@ -9,7 +9,7 @@
  * getStreamUrl 同步语义下直接抛错，播放引擎（0.3 起）会优先走 resolveStreamUrl。
  */
 
-import { parseLrc } from '@/utils/lrc'
+import { attachTranslations, parseLrc } from '@/utils/lrc'
 import { pluginErrorCode } from '@/services/errors'
 import type {
   Album,
@@ -232,7 +232,11 @@ export class PluginAdapter implements MusicServerAdapter {
     const raw = this.rawSong({ id: songId, title, artist })
     const lyric = await this.host.call<{ rawLrc?: string; translation?: string }>('getLyric', raw)
     if (!lyric?.rawLrc) return null
-    const lines = parseLrc(lyric.rawLrc)
+    let lines = parseLrc(lyric.rawLrc)
+    // 网易的 tlyric、QQ 的 trans：同一首的译文 LRC，按时间挂到原文行上
+    if (typeof lyric.translation === 'string' && lyric.translation.trim()) {
+      lines = attachTranslations(lines, parseLrc(lyric.translation))
+    }
     return { songId, lines, synced: lines.some(l => l.time > 0) }
   }
 

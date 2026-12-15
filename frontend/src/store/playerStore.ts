@@ -238,6 +238,11 @@ interface PlayerState {
    * serverId 缺省时只按 id 认。
    */
   patchSong: (id: string, serverId: string | undefined, patch: Partial<Song>) => void
+  /**
+   * 把某个来源的曲目整体换一遍（当前曲、队列、跨列表历史）：服务器换了 ID 编码时
+   * 用它把盘上的旧 ID 改成新的。mapSong 返回原对象表示这首不用改；一首没改就不动状态。
+   */
+  remapSongs: (serverId: string, mapSong: (song: Song) => Song) => void
   /** 切换/断开服务器时清空所有与旧服务器绑定的播放状态 */
   resetForServerChange: () => void
 }
@@ -923,6 +928,31 @@ export const usePlayerStore = create<PlayerState>()(
             ...(current ? { currentSong: current } : null),
             ...(inQueue ? { queue: state.queue.map(s => (hit(s) ? { ...s, ...patch } : s)) } : null),
           }
+        })
+      },
+
+      remapSongs: (serverId, mapSong) => {
+        set(state => {
+          const map = (song: Song) => (song.serverId === serverId ? mapSong(song) : song)
+          let changed = false
+          const mapList = (list: Song[]) => {
+            const next = list.map(map)
+            if (next.some((song, i) => song !== list[i])) {
+              changed = true
+              return next
+            }
+            return list
+          }
+          const queue = mapList(state.queue)
+          const history = mapList(state.history)
+          // 当前曲通常就是队列里那一项的同一个对象：保持这层关系，别各映射出一份
+          const currentSong = !state.currentSong
+            ? null
+            : state.currentSong === state.queue[state.queueIndex]
+              ? queue[state.queueIndex]
+              : map(state.currentSong)
+          if (currentSong !== state.currentSong) changed = true
+          return changed ? { queue, history, currentSong } : {}
         })
       },
 

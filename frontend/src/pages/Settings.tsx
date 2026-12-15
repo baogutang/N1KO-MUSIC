@@ -307,6 +307,7 @@ export default function Settings() {
     coverRemoteTemplate, coverLoadAlbum, coverLoadArtist, coverShape, playerCardMode, tvMode,
     splashEnabled,
     lyricsRemoteTemplate, lyricsConfirmTemplate, lyricsUseRemote, lyricsPreferRemote, lyricsFontSize,
+    lyricsShowTranslation,
     songDetailTemplate, songDetailPathReplace,
     translateTargetLang, translateType,
     audioQuality, cellularAudioQuality, adaptiveQuality, starveDowngrade,
@@ -317,6 +318,7 @@ export default function Settings() {
     setCoverRemoteTemplate, setCoverLoadAlbum, setCoverLoadArtist, setCoverShape, setPlayerCardMode, setTvMode,
     setSplashEnabled,
     setLyricsRemoteTemplate, setLyricsConfirmTemplate, setLyricsUseRemote, setLyricsPreferRemote, setLyricsFontSize,
+    setLyricsShowTranslation,
     setSongDetailTemplate, setSongDetailPathReplace,
     setTranslateTargetLang, setTranslateType,
     setAudioQuality, setCellularAudioQuality, setAdaptiveQuality, setStarveDowngrade,
@@ -970,6 +972,9 @@ export default function Settings() {
                 options={[16, 20, 24, 28, 32].map(size => ({ value: String(size), label: String(size) }))}
               />
             </div>
+          </Row>
+          <Row name={t('settings.lyrics.showTranslation')} desc={t('settings.lyrics.showTranslationDesc')}>
+            <Toggle label={t('settings.lyrics.showTranslation')} checked={lyricsShowTranslation} onChange={setLyricsShowTranslation} />
           </Row>
           <Row name={t('settings.lyrics.useRemote')} desc={t('settings.lyrics.useRemoteDesc')}>
             <Toggle label={t('settings.lyrics.useRemote')} checked={lyricsUseRemote} onChange={setLyricsUseRemote} />

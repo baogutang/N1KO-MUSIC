@@ -109,6 +109,8 @@ interface SettingsState {
   lyricsHighlightColor: string
   /** 歌词字号大小（范围 14-32，默认 24）*/
   lyricsFontSize: number
+  /** 歌词带翻译时，在每行原文下面显示译文（默认开） */
+  lyricsShowTranslation: boolean
 
   // --- 歌曲详情接口 ---
   /** 歌曲详情跳转 URL 模板 */
@@ -202,6 +204,7 @@ interface SettingsState {
   setLyricsPreferRemote: (v: boolean) => void
   setLyricsHighlightColor: (c: string) => void
   setLyricsFontSize: (size: number) => void
+  setLyricsShowTranslation: (v: boolean) => void
   setSongDetailTemplate: (t: string) => void
   setSongDetailPathReplace: (t: string) => void
   setTranslateTargetLang: (v: string) => void
@@ -246,6 +249,7 @@ export const useSettingsStore = create<SettingsState>()(
       lyricsPreferRemote: false,
       lyricsHighlightColor: '#2ec27e',
       lyricsFontSize: 20,
+      lyricsShowTranslation: true,
       songDetailTemplate: '',
       songDetailPathReplace: '',
       translateTargetLang: '英文',
@@ -315,6 +319,7 @@ export const useSettingsStore = create<SettingsState>()(
       setLyricsPreferRemote: (v) => set({ lyricsPreferRemote: v }),
       setLyricsHighlightColor: (c) => set({ lyricsHighlightColor: c }),
       setLyricsFontSize: (size) => set({ lyricsFontSize: Math.max(14, Math.min(36, size)) }),
+      setLyricsShowTranslation: (v) => set({ lyricsShowTranslation: v }),
       setSongDetailTemplate: (t) => set({ songDetailTemplate: t }),
       setSongDetailPathReplace: (t) => set({ songDetailPathReplace: t }),
       setTranslateTargetLang: (v) => set({ translateTargetLang: v }),

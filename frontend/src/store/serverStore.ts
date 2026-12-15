@@ -8,6 +8,8 @@ import { useMemo } from 'react'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { ServerConfig, ServerType } from '@/api/types'
+import type { SubsonicServerInfo } from '@/api/adapters/subsonic'
+import { canonicalNavidromeSong, usesCanonicalNavidromeIds } from '@/api/navidromeIds'
 import {
   clearAdapter,
   createAdapter,
@@ -92,6 +94,11 @@ interface ServerState {
   updateServerUrl: (id: string, url: string) => boolean
   /** 插件音源凭据回写（env.setCredentials / 重新登录产生新串时）*/
   updateServerCredentials: (id: string, credentials: string | null) => void
+  /**
+   * 适配器从响应里认出了服务器产品与版本（变了才会叫）：落盘，下次启动一开始就知道。
+   * 头一回认出「已经换成新 ID 的 Navidrome」时，把这台设备上存着的旧 ID 换过来。
+   */
+  noteServerInfo: (id: string, info: SubsonicServerInfo) => void
   /** 插件音源重复登录时原地更新账号身份与凭据，避免同一插件堆出多行 */
   updatePluginServer: (
     id: string,
@@ -210,7 +217,18 @@ export const useServerStore = create<ServerState>()(
             registerAdapter(id, createPluginAdapterFor(id, host.manifest, host))
             void refreshPluginProfile(id, host)
           } else {
-            registerAdapter(id, createAdapter(server))
+            const adapter = createAdapter(server, { onServerInfo: info => get().noteServerInfo(id, info) })
+            registerAdapter(id, adapter)
+            // 头一回连这台 Subsonic 服务器（或升级到这一版后头一回）：先问一句它是谁、什么版本，
+            // 新 ID 的 Navidrome 要在恢复出来的队列取流之前把旧 ID 换掉。最多等 3 秒，
+            // 问不到就照常往下走（之后任何一个响应都会补上）
+            const isSubsonic = server.type === 'subsonic' || server.type === 'navidrome'
+            if (isSubsonic && !server.serverProduct && typeof adapter.ping === 'function') {
+              await Promise.race([
+                adapter.ping().catch(() => false),
+                new Promise(resolve => setTimeout(resolve, 3000)),
+              ])
+            }
           }
           set(state => ({
             connectedServerIds: state.connectedServerIds.includes(id)
@@ -364,7 +382,9 @@ export const useServerStore = create<ServerState>()(
         let nextAdapter: ReturnType<typeof createAdapter> | null = null
         if (wasConnected) {
           try {
-            nextAdapter = createAdapter({ ...server, url: next, name })
+            nextAdapter = createAdapter({ ...server, url: next, name }, {
+              onServerInfo: info => get().noteServerInfo(id, info),
+            })
           } catch (err) {
             log.error('ServerStore', 'Failed to rebuild server adapter:', err)
             return false
@@ -388,6 +408,26 @@ export const useServerStore = create<ServerState>()(
           if (wasPrimary) setPrimary(id)
         }
         return true
+      },
+
+      noteServerInfo: (id, info) => {
+        const server = get().servers.find(s => s.id === id)
+        if (!server) return
+        if (server.serverProduct === info.product && server.version === info.version) return
+        const wasCanonical = usesCanonicalNavidromeIds(server.serverProduct, server.version)
+        set(state => ({
+          servers: state.servers.map(s =>
+            s.id === id ? { ...s, serverProduct: info.product, version: info.version } : s
+          ),
+        }))
+        if (wasCanonical || !usesCanonicalNavidromeIds(info.product, info.version)) return
+
+        // 同步改队列：「从别处继续」紧接着这个响应就拿本地当前曲和服务器队列比，
+        // 晚一拍它就会把同一首歌当成两首、弹出提示
+        usePlayerStore.getState().remapSongs(id, canonicalNavidromeSong)
+        void import('@/services/navidromeIdMigration')
+          .then(m => m.migrateToCanonicalNavidromeIds(id))
+          .catch(err => log.warn('ServerStore', 'Navidrome ID migration failed:', err))
       },
 
       updateServerCredentials: (id, credentials) => {

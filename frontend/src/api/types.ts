@@ -43,8 +43,10 @@ export interface ServerConfig {
   autoConnect?: boolean
   isActive: boolean
   createdAt: number
-  /** 服务器版本信息 */
+  /** 服务器版本（Subsonic 系：响应里的 serverVersion，如「0.65.0 (b2debbb3)」；连上后自动回填） */
   version?: string
+  /** 服务器产品名（Subsonic 系：响应里的 type，如 navidrome；连上后自动回填） */
+  serverProduct?: string
   /**
    * WebDAV 只扫描这些目录，多个用换行或逗号分隔。
    * 留空则从 url 整棵往下扫。

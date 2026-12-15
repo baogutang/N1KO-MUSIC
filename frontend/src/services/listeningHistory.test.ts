@@ -3,6 +3,7 @@ import type { Song } from '@/api/types'
 import {
   clearListeningEvents,
   readListeningEvents,
+  remapListeningEventSongs,
   resetListeningHistoryCache,
   upsertListeningEvent,
   type ListeningEvent,
@@ -93,5 +94,29 @@ describe('listening history persistence', () => {
     expect(migrated.serverId).toBe('server-a')
     expect(migrated.outcome).toBe('completed')
     expect(migrated.listenedSeconds).toBe(200)
+  })
+})
+
+describe('remapListeningEventSongs', () => {
+  it('只改这个来源、真的变了的记录，其余原样；返回改了几条', async () => {
+    upsertListeningEvent(listeningEvent('server-a', 'a-1'))
+    upsertListeningEvent({ ...listeningEvent('server-a', 'a-2'), song: { ...testSong, id: 'keep', serverId: 'server-a' } })
+    upsertListeningEvent(listeningEvent('server-b', 'b-1'))
+    const untouched = readListeningEvents('server-b')[0]
+
+    const changed = await remapListeningEventSongs('server-a', s => (s.id === 'song-1' ? { ...s, id: 'song-1-new' } : s))
+    expect(changed).toBe(1)
+    expect(readListeningEvents('server-a').map(e => e.song.id).sort()).toEqual(['keep', 'song-1-new'])
+    expect(readListeningEvents('server-b')[0]).toBe(untouched)
+    // 落盘了：重读 localStorage 也是新 ID
+    resetListeningHistoryCache()
+    expect(readListeningEvents('server-a').map(e => e.song.id).sort()).toEqual(['keep', 'song-1-new'])
+  })
+
+  it('什么都没变时不写盘', async () => {
+    upsertListeningEvent(listeningEvent('server-a', 'a-1'))
+    const setItem = vi.spyOn(localStorage, 'setItem')
+    expect(await remapListeningEventSongs('server-a', s => s)).toBe(0)
+    expect(setItem).not.toHaveBeenCalled()
   })
 })

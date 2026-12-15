@@ -27,6 +27,7 @@ import {
 import { activeSyncCredentials, useSyncStore } from '@/store/syncStore'
 import { useServerStore } from '@/store/serverStore'
 import type { Song } from '@/api/types'
+import { canonicalNavidromeSong, usesCanonicalNavidromeIds } from '@/api/navidromeIds'
 
 /** 攒够一批再上报的窗口 */
 const FLUSH_DELAY_MS = 20_000
@@ -148,6 +149,11 @@ function toListeningEvent(entry: RemoteHistoryEntry, fallbackServerId: string): 
   if (!song || typeof song.id !== 'string') return null
 
   const serverId = entry.server_id || fallbackServerId
+  // 同步服务里存的可能是服务器升级前的旧 ID（别的设备上报的）：拉回来时一并换成新的
+  const server = useServerStore.getState().servers.find(s => s.id === serverId)
+  const ownSong = usesCanonicalNavidromeIds(server?.serverProduct, server?.version)
+    ? canonicalNavidromeSong({ ...song, serverId } as unknown as Song)
+    : { ...song, serverId }
   const endedAt = entry.played_at * 1000
   const listenedSeconds = Math.max(0, Number(entry.duration) || 0)
   const durationSeconds = Math.max(0, Number(song.duration) || 0)
@@ -157,7 +163,7 @@ function toListeningEvent(entry: RemoteHistoryEntry, fallbackServerId: string): 
     // 老记录可能没有 event_id，用可复现的组合键补齐，保证重复导入不会翻倍
     eventId: entry.event_id || `remote_${serverId}_${entry.played_at}_${entry.song_id}`,
     serverId,
-    song: { ...song, serverId },
+    song: ownSong,
     startedAt: endedAt - listenedSeconds * 1000,
     endedAt,
     listenedSeconds,
