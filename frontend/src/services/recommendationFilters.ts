@@ -8,12 +8,14 @@
  *
  * 只放**确定**的约束：屏蔽是用户明确表达过的，会员曲只在账号确知无权益时才滤
  * （accountVip === false）。权限未知一律保留——宁可多推，不要凭猜测扣掉。
+ * 文件缺失同理：服务器明确答复过「文件没了」的才滤（见 services/songFiles.ts）。
  */
 
 import type { Song } from '@/api/types'
 import { readMutedSets } from '@/store/tasteStore'
 import { useServerStore } from '@/store/serverStore'
 import { artistBlockedBy, normalizeText } from '@/utils/songIdentity'
+import { fileKey, liveMissingKeys, useMissingFilesStore } from '@/store/missingFilesStore'
 
 /*
  * 持久化的屏蔽键可能是旧形态（trim+lower，保留 & 与空格），也可能是新的
@@ -30,6 +32,8 @@ export interface RecommendationConstraints {
   mutedGenres?: ReadonlySet<string>
   /** serverId → 该源账号有没有会员；undefined 表示还不知道，不做限制 */
   accountVip?: Record<string, boolean | undefined>
+  /** 已知文件不在服务器上的歌（见 store/missingFilesStore.ts 的 fileKey） */
+  missingFiles?: ReadonlySet<string>
 }
 
 /** 从 store 读一份当下的约束（纯函数版见 applyRecommendationConstraints） */
@@ -40,6 +44,7 @@ export function currentConstraints(): RecommendationConstraints {
     mutedArtists: muted.artists,
     mutedGenres: muted.genres,
     accountVip: Object.fromEntries(servers.map(s => [s.id, s.accountVip])),
+    missingFiles: liveMissingKeys(),
   }
 }
 
@@ -48,7 +53,7 @@ export function applyRecommendationConstraints(
   songs: readonly Song[],
   constraints: RecommendationConstraints,
 ): Song[] {
-  const { mutedArtists, mutedGenres, accountVip } = constraints
+  const { mutedArtists, mutedGenres, accountVip, missingFiles } = constraints
   /*
    * 屏蔽歌手按集合匹配（阶段 4.1；复审 A2 修正）：条目**原样**传给
    * artistBlockedBy——先过 normalizeSet 会把「A / B」抹成「ab」，
@@ -62,6 +67,7 @@ export function applyRecommendationConstraints(
     if (normalizeText(song.genre ?? '') && mutedGenreKeys.has(normalizeText(song.genre ?? ''))) return false
     // 会员曲：只有确知该来源账号没有权益时才滤（undefined = 还没问到，不动）
     if ((song.vip || song.ext?.vip) && accountVip?.[song.serverId] === false) return false
+    if (missingFiles?.has(fileKey(song))) return false
     return true
   })
 }
@@ -83,13 +89,15 @@ export function useRecommendationConstraints(): RecommendationConstraints {
   const mutedArtists = useTasteStore(s => s.mutedArtists)
   const mutedGenres = useTasteStore(s => s.mutedGenres)
   const servers = useServerStore(s => s.servers)
+  const missing = useMissingFilesStore(s => s.missing)
   return useMemo(
     () => ({
       mutedArtists: new Set(mutedArtists),
       mutedGenres: new Set(mutedGenres),
       accountVip: Object.fromEntries(servers.map(s => [s.id, s.accountVip])),
+      missingFiles: liveMissingKeys(missing),
     }),
     // mutedArtists/mutedGenres/servers 引用变化即重算；这就是原来手写指纹想表达的事
-    [mutedArtists, mutedGenres, servers]
+    [mutedArtists, mutedGenres, servers, missing]
   )
 }

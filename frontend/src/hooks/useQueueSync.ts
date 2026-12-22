@@ -14,6 +14,8 @@ import { usePlayerStore } from '@/store/playerStore'
 import { useServerStore } from '@/store/serverStore'
 import { getAdapter, hasAdapter } from '@/api'
 import { getAudioCurrentTime, seekHowl } from '@/hooks/useAudioEngine'
+import { checkSongFile } from '@/services/songFiles'
+import { isFileMissing } from '@/store/missingFilesStore'
 import type { Song } from '@/api/types'
 
 /** 写入节流：切歌/暂停都写会打爆服务器，10 秒一次足够 */
@@ -141,15 +143,19 @@ export function useRemoteQueueOffer() {
 
     let cancelled = false
     adapter.getPlayQueue()
-      .then(remote => {
+      .then(async remote => {
         if (cancelled || !remote?.songs.length) return
+        // 停在开头几秒：没有「接着听」可言，不为它挂一条横幅
+        if (remote.positionMs < MIN_RESUME_POSITION_MS) return
         const local = usePlayerStore.getState()
         // 本地已经在放同一首且位置接近，就没有「从别处继续」这回事
         const sameSong = local.currentSong?.id === remote.currentId
         const localMs = (local.currentTime || 0) * 1000
         if (sameSong && Math.abs(localMs - remote.positionMs) < MIN_RESUME_POSITION_MS) return
-        if (remote.positionMs < MIN_RESUME_POSITION_MS && sameSong) return
-        setOffer(remote)
+        // 服务器存的队列里可能有文件已经没了的歌：要续的这首没了就不提，别的先摘掉
+        const current = remote.songs.find(s => s.id === remote.currentId) ?? remote.songs[0]
+        if (await checkSongFile(current) === 'missing' || cancelled) return
+        setOffer({ ...remote, songs: remote.songs.filter(s => s === current || !isFileMissing(s)) })
       })
       .catch(() => {})
 

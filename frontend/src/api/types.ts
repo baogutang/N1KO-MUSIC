@@ -3,6 +3,8 @@
  * 所有 API 适配器返回此处定义的标准类型，屏蔽底层服务差异
  */
 
+import type { SongFileState } from '@/utils/streamAnswer'
+
 // ===================================================
 // 服务器配置
 // ===================================================
@@ -488,6 +490,14 @@ export interface MusicServerAdapter {
    */
   savePlayQueue?(songIds: string[], currentId: string, positionMs: number): Promise<void>
   getPlayQueue?(): Promise<{ songs: Song[]; currentId?: string; positionMs: number; changedBy?: string } | null>
+
+  /**
+   * 问服务器这首歌的文件还在不在（只取头两个字节）。
+   * 播放报「格式不支持」时靠它分清是文件没了还是真的解不了码。
+   */
+  checkSongFile?(songId: string): Promise<SongFileState>
+  /** 这个服务器会不会把文件已经没了的歌继续列在播放队列 / 按 id 查询里（Navidrome 会） */
+  listsMissingFiles?(): boolean
 
   /** 长音轨断点：Subsonic createBookmark / getBookmarks / deleteBookmark */
   createBookmark?(songId: string, positionMs: number, comment?: string): Promise<void>

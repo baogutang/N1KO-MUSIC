@@ -17,6 +17,8 @@ import type { MusicServerAdapter } from '@/api/types'
 import { RECOMMENDATION_CACHE_PREFIX, HISTORY_UPDATED_EVENT } from '@/services/storageKeys'
 import { pruneRecommendationCache, recommendationDayKey } from '@/services/storageMaintenance'
 import type { Song } from '@/api/types'
+import { keepPlayable } from '@/services/songFiles'
+import { fileKey } from '@/store/missingFilesStore'
 import { filterRecommendable, applyRecommendationConstraints, useRecommendationConstraints } from '@/services/recommendationFilters'
 
 /** 缓存最长保留一天，跨天后 dayKey 变化自然失效，此处只是兜底 */
@@ -266,6 +268,11 @@ export function usePersonalizedRecommendations(size = 30) {
       let recommendations = recommendSongs(
         candidates, events, RECOMMENDATION_FETCH_SIZE, seed, Date.now(), profile, exclude, readMutedSets()
       )
+      /* 服务器这次给出来的歌文件都在；只从本地收听记录里来的不一定——文件可能早就没了。
+         核对过的缺失会进名单，由下面的统一约束滤掉 */
+      const listed = new Set([...directedSongs, ...randomSongs, ...starredSongs]
+        .map(song => fileKey({ id: song.id, serverId: song.serverId || serverId })))
+      await keepPlayable(recommendations.filter(song => !listed.has(fileKey(song))), song => song)
       /* 引擎里已经按 muted 过滤过一轮，这里再过一次统一约束：
          外源候选（其它音源的随机 / 收藏）不经过引擎的会员判断，
          账号确知无权益的会员曲不该被推出来（见 recommendationFilters） */

@@ -8,7 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react'
 
-const { seekHowl, getPlayQueue } = vi.hoisted(() => ({
+const { seekHowl, getPlayQueue, checkSongFile } = vi.hoisted(() => ({
+  checkSongFile: vi.fn(async () => 'present'),
   seekHowl: vi.fn(),
   getPlayQueue: vi.fn(),
 }))
@@ -19,6 +20,8 @@ vi.mock('@/hooks/useAudioEngine', () => ({
 vi.mock('@/api', () => ({
   getAdapter: () => ({ getPlayQueue }),
   hasAdapter: () => true,
+  getAdapterFor: () => ({ checkSongFile }),
+  hasAdapterFor: () => true,
 }))
 
 import { useRemoteQueueOffer } from './useQueueSync'
@@ -82,5 +85,28 @@ describe('从别处继续：接受后的定位', () => {
 
     expect(usePlayerStore.getState().currentSong?.id).toBe('r2')
     expect(seekHowl).not.toHaveBeenCalled()
+  })
+})
+
+describe('从别处继续：什么时候不该提', () => {
+  const mount = async () => {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    act(() => { root!.render(<Probe />) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  }
+
+  it('停在开头几秒：没什么可接着听的', async () => {
+    getPlayQueue.mockResolvedValue({ songs: [song('r1')], currentId: 'r1', positionMs: 0 })
+    await mount()
+    expect(offer?.offer).toBeNull()
+  })
+
+  it('要续的那首文件已经没了：不提', async () => {
+    checkSongFile.mockResolvedValueOnce('missing')
+    await mount()
+    expect(checkSongFile).toHaveBeenCalledWith('r1')
+    expect(offer?.offer).toBeNull()
   })
 })

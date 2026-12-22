@@ -33,6 +33,8 @@ import { useServerStore } from '@/store/serverStore'
 import { useSettingsStore, QUALITY_MAX_BITRATE, type AudioQuality } from '@/store/settingsStore'
 import { getAdapterFor, hasAdapterFor } from '@/api'
 import { describeError, pluginErrorCode } from '@/services/errors'
+import { checkSongFile } from '@/services/songFiles'
+import { useMissingFilesStore } from '@/store/missingFilesStore'
 import { collectSourceRefs, resolveSourceOrder } from '@/hooks/useSourceQueries'
 import { bestMatchFor } from '@/plugins/match'
 import { toast } from '@/components/ui/use-toast'
@@ -251,6 +253,15 @@ async function tryFallbackSource(failed: Song, tried: ReadonlySet<string>): Prom
 
 let consecutiveResolveFailures = 0
 const MAX_AUTO_SKIPS = 5
+/**
+ * 「服务器上找不到文件」连跳的这一轮。
+ * 比 MAX_AUTO_SKIPS 放得宽：曲库里可能成片地缺文件，每首只花一次小请求就能判定。
+ * 但总得有个头——硬盘没挂上时整个曲库都「找不到文件」。
+ * - next：跳完之后的 playVersion，带着它回来才算接着跳，其余（用户点歌、放完一首）都是新的一轮；
+ * - visited：这一轮走过的队列位置，列表循环绕回来就停。
+ */
+const MAX_MISSING_SKIPS = 10
+let missingRun: { next: number; visited: Set<number>; notice?: ReturnType<typeof toast> } | null = null
 /**
  * 这一首（队列上的这个位置）的换源链：已经试过哪些音源。
  *
@@ -1256,6 +1267,8 @@ export function useAudioEngine() {
       }
 
       const onLoadedMetadata = () => {
+        // 真拿到音频了：之前记过「文件没了」的话，文件已经回来了
+        useMissingFilesStore.getState().forget(capturedSong)
         updateDuration()
         // 尽早尝试恢复中断位置（loadedmetadata 是最早允许 seek 的时机）
         applyPendingRecover()
@@ -1790,6 +1803,64 @@ export function useAudioEngine() {
         recoverFromError(rawCode, code)
       }
 
+      /** 这次加载有没有问过服务器「文件还在不在」：问一次就够 */
+      let fileChecked = false
+
+      /**
+       * 服务器明确说这首歌的文件没了：换格式、重载都救不回来。
+       * 别的音源有同一首就换过去放；没有就说清楚原因、接着放下一首。
+       */
+      const giveUpMissingFile = async () => {
+        log.warn('AudioEngine', 'file is missing on the server:', capturedSongId)
+        usePlayerStore.getState().setStreamBuffering(false)
+        persistListeningSession()
+        if (!usePlayerStore.getState().isPlaying) {
+          // 没在放（刚打开应用、恢复了上次那首）：不吭声，等用户按播放再重走一遍
+          needsReloadOnPlay = true
+          return
+        }
+        const alt = await tryFallbackSource(capturedSong, new Set([capturedServerId]))
+        if (!stillCurrent()) return
+        if (alt) {
+          const source = useServerStore.getState().servers.find(s => s.id === alt.serverId)?.name ?? alt.serverId
+          toast({
+            title: t('player.fileMissing', { title: capturedSong.title }),
+            description: t('player.fallbackSource', { source }),
+          })
+          usePlayerStore.getState().replaceCurrentSong(alt)
+          return
+        }
+
+        const player = usePlayerStore.getState()
+        const run = missingRun?.next === player.playVersion ? missingRun : { next: 0, visited: new Set<number>() }
+        missingRun = run
+        const wrapped = run.visited.has(player.queueIndex)
+        run.visited.add(player.queueIndex)
+        const count = run.visited.size
+        run.notice?.dismiss()
+        const title = count > 1
+          ? t('player.fileMissing.many', { n: count })
+          : t('player.fileMissing', { title: capturedSong.title })
+        if (count >= MAX_MISSING_SKIPS || wrapped) {
+          missingRun = null
+          needsReloadOnPlay = true
+          notePauseReason('error', 'too many missing files in a row')
+          player.pause()
+          toast({ title, description: t('player.fileMissing.halted'), variant: 'destructive' })
+          return
+        }
+        // auto：到队尾就停下；skipping：找替代源的那一会儿用户按了停，跳过去也还是停着
+        player.next({ auto: true, skipping: capturedSong })
+        run.next = usePlayerStore.getState().playVersion
+        const moved = run.next !== player.playVersion
+        // 队列到头，停在这首上：再按播放得重新取流
+        if (!moved) needsReloadOnPlay = true
+        run.notice = toast({
+          title,
+          description: t(moved ? 'player.fileMissing.skipped' : 'player.fileMissing.noNext'),
+        })
+      }
+
       /** 网络 / 解码 / 源不可用三类错误的恢复：断网就停下等网，否则按策略保位重载；次数用完才报错停下 */
       const recoverFromError = (rawCode: number, code: number, immediate = false) => {
         const err = audio.error
@@ -1799,6 +1870,18 @@ export function useAudioEngine() {
         // code 4 也先查离线（复核 F5）：开播前取流失败常报 src not supported (4)，
         // 离线时它同样是「没网」而不是「流坏了」，不该烧恢复次数
         if ((code === 2 || code === 4) && handleOfflineError()) return
+
+        // 「源不可用」多半是服务器回了一段失败说明而不是音频：先问清是不是文件没了，
+        // 是的话再试别的格式只是白等几秒
+        if (code === 4 && !fileChecked && hasAdapterFor(capturedServerId) && getAdapterFor(capturedServerId).checkSongFile) {
+          fileChecked = true
+          void checkSongFile(capturedSong).then(state => {
+            if (loadedKey !== capturedKey || !stillCurrent()) return
+            if (state === 'missing') void giveUpMissingFile()
+            else recoverFromError(rawCode, code, true)
+          })
+          return
+        }
 
         // 网络错误(2) / 解码失败(3，转码流坏块常见) / 音频源不可用(4)：
         // 按策略恢复（见文件头 206 vs code 4 说明）。恢复点由 reloadForRecovery
@@ -1904,13 +1987,9 @@ export function useAudioEngine() {
         // 留在那里——用户复制日志求助时会一起带出去。
         log.error('AudioEngine', 'audio error:', rawCode, err?.message, '| URL:', redactUrl(streamUrl))
         toast({
-          title: t('player.error.title', { message: errMsg }),
-          // 标题抽了 i18n、说明句留着中文模板，等于给英文用户一条半中半英的报错。
-          // URL 不进译文：它是诊断信息，不该被翻译，也不该被断句规则改动。
-          description: t('player.error.detail', {
-            code: rawCode,
-            message: err?.message ? ` ${err.message}` : '',
-          }) + `\n${redactUrl(streamUrl).substring(0, 120)}...`,
+          title: t('player.streamFailed', { title: capturedSong.title }),
+          // 地址和浏览器的英文原话只进日志：里面有服务器地址和用户名，截图求助会一起带出去
+          description: t('player.error.detail', { code, message: errMsg }),
           variant: 'destructive',
         })
         usePlayerStore.getState().setStreamBuffering(false)

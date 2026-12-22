@@ -22,6 +22,7 @@ import { CoverStack, SongCover } from '@/components/music/AlbumShelf'
 import { useServerStore } from '@/store/serverStore'
 import { useServerCapabilities } from '@/hooks/useServerCapabilities'
 import { seekHowl } from '@/hooks/useAudioEngine'
+import { keepPlayable } from '@/services/songFiles'
 import { playListFrom } from '@/utils/playActions'
 import { usePlayerStore } from '@/store/playerStore'
 import { formatDuration } from '@/utils/formatters'
@@ -30,6 +31,8 @@ import { useT } from '@/i18n'
 
 /** 首页上最多列这么多，再多这一页就不是首页了 */
 const MAX_ENTRIES = 4
+/** 最多核对这么多条断点的文件，够挑出 MAX_ENTRIES 条就行 */
+const MAX_CHECKED = 12
 /** 听过这个比例就算听完了，不再提示「继续」 */
 const FINISHED_RATIO = 0.95
 
@@ -41,7 +44,8 @@ export function ContinueShelf() {
 
   const { data: bookmarks } = useQuery({
     queryKey: [activeServerId ?? 'no-server', 'bookmarks'],
-    queryFn: () => getAdapter().getBookmarks?.() ?? [],
+    // 断点还在、文件没了的不列：点下去放不出来
+    queryFn: async () => keepPlayable(await getAdapter().getBookmarks?.() ?? [], entry => entry.song, MAX_CHECKED),
     enabled: !!activeServerId && isConnected && capabilities.bookmarks,
     staleTime: 5 * 60 * 1000,
   })

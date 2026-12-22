@@ -10,6 +10,7 @@ import { attachTranslations, parseCueWords, parseLrc, parseWordTags, type Struct
 import { getLocale } from '@/i18n'
 import { lanMediaUrl } from '@/lib/lanMedia'
 import { httpStatus, pluginErrorCode } from '@/services/errors'
+import { readStreamAnswer, type SongFileState } from '@/utils/streamAnswer'
 import md5 from 'md5'
 import {
   canonicalNavidromeCoverArtId,
@@ -691,6 +692,36 @@ export class SubsonicAdapter implements MusicServerAdapter {
 
     const params = new URLSearchParams(streamParams)
     return lanMediaUrl(`${this.baseUrl}/rest/stream?${params.toString()}`)
+  }
+
+  /** 只要头两个字节：文件在就回音频，不在就回一段 Subsonic 失败说明 */
+  async checkSongFile(songId: string): Promise<SongFileState> {
+    // 不认 Range 的服务器会把整首歌发过来：过了 64KB 就掐断，能发这么多说明文件在
+    const cutOff = new AbortController()
+    let tooMuch = false
+    try {
+      const response = await this.client.get<unknown>('/stream', {
+        // raw：直接读原文件。带转码的话服务器先起转码进程，报的错也变成另一句
+        params: this.buildParams({ id: songId, format: 'raw' }),
+        headers: { Range: 'bytes=0-1' },
+        responseType: 'text',
+        timeout: 8000,
+        signal: cutOff.signal,
+        onDownloadProgress: event => {
+          if (event.loaded <= 64 * 1024) return
+          tooMuch = true
+          cutOff.abort()
+        },
+      })
+      return readStreamAnswer(response.data)
+    } catch {
+      return tooMuch ? 'present' : 'unknown'
+    }
+  }
+
+  /** Navidrome 默认不清理失效条目：文件删了，队列和按 id 查询里还有它 */
+  listsMissingFiles(): boolean {
+    return this.serverProduct?.toLowerCase() === 'navidrome'
   }
 
   /**

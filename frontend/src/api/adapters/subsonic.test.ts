@@ -44,7 +44,7 @@ describe('mapper 必须填 serverId', () => {
  * adapter 面对的是不受信任的服务器 JSON：任何一处字段形态不合预期
  * 都不该让整个 mapSong 抛错——那会连带把整页曲目的渲染打断。
  */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { mapSongExtras, SubsonicAdapter } from '@/api/adapters/subsonic'
 
 describe('mapSongExtras 的健壮性', () => {
@@ -498,5 +498,35 @@ describe('getArtistDetail：失败要抛', () => {
     const detail = await adapter.getArtistDetail('ar1')
     expect(detail.id).toBe('ar1')
     expect(detail.name).toBe('赵雷')
+  })
+})
+
+describe('核对歌曲文件还在不在', () => {
+  function makeAdapter(answer: () => Promise<unknown>) {
+    const get = vi.fn((_url: string, _config: { params: Record<string, unknown>; headers: Record<string, string> }) => answer())
+    const adapter = new SubsonicAdapter({
+      url: 'https://example.test', username: 'u', token: 't', salt: 's', serverId: 'srv-a',
+      serverProduct: 'navidrome', serverVersion: '0.65.0',
+    })
+    ;(adapter as unknown as { client: unknown }).client = { get }
+    return { adapter, get }
+  }
+
+  it('只要头两个字节、要原文件（不起转码）', async () => {
+    const { adapter, get } = makeAdapter(async () => ({ data: 'fL' }))
+    expect(await adapter.checkSongFile('s1')).toBe('present')
+    const [url, config] = get.mock.calls[0]
+    expect(url).toBe('/stream')
+    expect(config.params).toMatchObject({ format: 'raw' })
+    expect(config.headers.Range).toBe('bytes=0-1')
+  })
+
+  it('断网、超时、5xx：不知道，不当成文件没了', async () => {
+    const { adapter } = makeAdapter(async () => { throw new Error('Network Error') })
+    expect(await adapter.checkSongFile('s1')).toBe('unknown')
+  })
+
+  it('只有 Navidrome 会把没了的歌继续列出来', () => {
+    expect(makeAdapter(async () => ({})).adapter.listsMissingFiles()).toBe(true)
   })
 })

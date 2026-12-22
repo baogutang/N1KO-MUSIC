@@ -10,13 +10,14 @@
  * 空着的板块比没有板块更伤。
  */
 
-import { useMemo } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import { CoverImage } from '@/components/common/CoverImage'
 import { useCoverUrl } from '@/hooks/useCoverUrl'
 import { useHistoryScope } from '@/store/serverStore'
 import { readListeningEvents } from '@/services/listeningHistory'
-import { buildRediscovery, type RediscoveryEntry } from '@/services/rediscovery'
+import { buildRediscovery, type Rediscovery, type RediscoveryEntry } from '@/services/rediscovery'
+import { keepPlayable } from '@/services/songFiles'
 import { playAllInOrder, playListFrom } from '@/utils/playActions'
 import { spaceCJK } from '@/utils/cjkTypography'
 import { useT } from '@/i18n'
@@ -25,6 +26,23 @@ import { detailPath } from '@/utils/detailPath'
 
 /** 一栏最多列这么多，再多这一页就不是首页了 */
 const PER_COLUMN = 5
+/** 一栏留几首（「播放全部」放的是这些），以及为了凑够它们先挑出几首来核对 */
+const KEEP_PER_COLUMN = 8
+const CANDIDATES_PER_COLUMN = 16
+
+/**
+ * 重听的歌全部来自本地收听记录，文件可能早就不在音乐服务器上了：
+ * 逐首核对过再端出来，不让用户点了才发现放不出来。
+ */
+async function loadRediscovery(historyScope: readonly string[]): Promise<Rediscovery> {
+  const all = buildRediscovery(readListeningEvents(historyScope), Date.now(), CANDIDATES_PER_COLUMN)
+  const keep = (entries: RediscoveryEntry[]) => keepPlayable(entries, entry => entry.song, KEEP_PER_COLUMN)
+  // 一栏一栏来：同时核对三栏会和封面、音频抢连接
+  const anniversary = await keep(all.anniversary)
+  const dormant = await keep(all.dormant)
+  const onceOnly = await keep(all.onceOnly)
+  return { anniversary, dormant, onceOnly }
+}
 
 export function RediscoveryShelf() {
   const { t } = useT()
@@ -32,10 +50,14 @@ export function RediscoveryShelf() {
 
   /* 口径（阶段 5 / F15）：全源历史——重听的对象不分来源 */
   const historyScope = useHistoryScope()
-  const rediscovery = useMemo(
-    () => buildRediscovery(readListeningEvents(historyScope)),
-    [historyScope]
-  )
+  const { data: rediscovery } = useQuery({
+    queryKey: ['rediscovery', ...historyScope],
+    queryFn: () => loadRediscovery(historyScope),
+    staleTime: 10 * 60 * 1000,
+    // 断网也要能列出来：核对不了的一律放行
+    networkMode: 'always',
+  })
+  if (!rediscovery) return null
 
   const columns = [
     {

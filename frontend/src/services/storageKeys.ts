@@ -18,6 +18,8 @@ export const STORAGE_KEYS = {
   libraryScope: 'msp-library-scope',
   scrobbleStore: 'msp-scrobble-store',
   tasteStore: 'msp-taste-store',
+  /** 已知文件不在服务器上的歌（一天后过期，可重建） */
+  missingFiles: 'msp-missing-files',
   notes: 'msp-notes',
   /* 以下四个原先散落各文件（阶段 8.5 收口）；分级清理（storageMaintenance）
      与 musicbrainz 缓存清理从此能看到同一份清单 */
