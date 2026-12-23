@@ -12,7 +12,8 @@ import { motion, useReducedMotion } from 'motion/react'
 import { Play, Shuffle, Heart } from '@phosphor-icons/react'
 import { SongList } from '@/components/music/SongList'
 import { LinerNotes } from '@/components/music/LinerNotes'
-import { useAlbumDetail, useToggleStar } from '@/hooks/useServerQueries'
+import { useToggleStar } from '@/hooks/useServerQueries'
+import { useJoinedAlbum } from '@/hooks/useWholeLibrary'
 import { useSourceCapabilities } from '@/hooks/useSourceQueries'
 import { sourceSupportsFavorites } from '@/services/heartCapability'
 import { ImageWithFallback } from '@/components/common/ImageWithFallback'
@@ -60,7 +61,7 @@ export default function AlbumDetailPage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
-  const { data: album, isLoading, error, refetch } = useAlbumDetail(id ?? '', sourceParam(searchParams))
+  const { data: album, isLoading, error, refetch, parts } = useJoinedAlbum(id ?? '', sourceParam(searchParams))
   const toggleStar = useToggleStar()
   const reduce = useReducedMotion()
   /* B4：专辑收藏只在源声明 favorites 时给入口 */
@@ -108,6 +109,7 @@ export default function AlbumDetailPage() {
     album.genre ?? '',
     t('song.trackCount', { count: album.songs.length }),
     formatDurationNatural(totalDuration),
+    parts > 1 ? t('album.joined', { count: parts }) : '',
   ].filter(Boolean)
 
   const tabs = [

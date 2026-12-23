@@ -205,3 +205,21 @@ export function buildRediscovery(
     onceOnly: take(onceOnly),
   }
 }
+
+/** 三份轮流取，合成一份不重复的：哪一份空了就跳过它 */
+export function mixRediscovery(all: Rediscovery, limit: number): RediscoveryEntry[] {
+  const queues = [all.anniversary, all.dormant, all.onceOnly]
+  const seen = new Set<string>()
+  const mixed: RediscoveryEntry[] = []
+  const longest = Math.max(...queues.map(q => q.length))
+  for (let i = 0; i < longest; i++) {
+    for (const queue of queues) {
+      const entry = queue[i]
+      if (!entry || seen.has(songKey(entry.song))) continue
+      seen.add(songKey(entry.song))
+      mixed.push(entry)
+      if (mixed.length === limit) return mixed
+    }
+  }
+  return mixed
+}

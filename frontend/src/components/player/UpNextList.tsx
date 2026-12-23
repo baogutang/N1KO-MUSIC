@@ -6,12 +6,13 @@
  * （iPadOS 接妙控板拖、桌面直接拖；见 lib/songDrag）。
  */
 
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import type { DragEvent } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { cn } from '@/lib/utils'
 import { SPRING_SMOOTH } from '@/lib/motion'
 import { usePlayerStore } from '@/store/playerStore'
+import { useUpNext } from '@/hooks/useUpNext'
 import { findAdapterFor } from '@/api'
 import { ImageWithFallback } from '@/components/common/ImageWithFallback'
 import { spaceCJK } from '@/utils/cjkTypography'
@@ -21,23 +22,12 @@ import { useT } from '@/i18n'
 
 export function UpNextList({ count, className, onOpenQueue }: { count: number; className?: string; onOpenQueue?: () => void }) {
   const { t } = useT()
-  const queue = usePlayerStore(s => s.queue)
-  const queueIndex = usePlayerStore(s => s.queueIndex)
-  const shuffle = usePlayerStore(s => s.shuffle)
-  const shuffledIndexes = usePlayerStore(s => s.shuffledIndexes)
   const jumpToIndex = usePlayerStore(s => s.jumpToIndex)
   const addToQueue = usePlayerStore(s => s.addToQueue)
   const [dropActive, setDropActive] = useState(false)
   const reduce = useReducedMotion()
 
-  const upNext = useMemo(() => {
-    const identity = queue.map((_, i) => i)
-    const order = shuffle && shuffledIndexes.length === queue.length && new Set(shuffledIndexes).size === queue.length
-      ? shuffledIndexes
-      : identity
-    const pos = order.indexOf(queueIndex)
-    return order.slice(pos + 1, pos + 1 + count).map(i => ({ index: i, song: queue[i] }))
-  }, [queue, queueIndex, shuffle, shuffledIndexes, count])
+  const upNext = useUpNext(count)
 
   const onDragOver = (e: DragEvent) => {
     if (!isSongDrag(e)) return
@@ -110,7 +100,8 @@ export function UpNextList({ count, className, onOpenQueue }: { count: number; c
                   </span>
                   <span className="flex min-w-0 flex-col leading-tight">
                     <span className="truncate text-[14.5px] font-semibold text-ink">{spaceCJK(song.title)}</span>
-                    <span className="mt-0.5 truncate text-[13px] text-ink-3">{spaceCJK(song.artist)}</span>
+                    {/* 全屏播放的底色跟着封面走，三级灰的小字在上面不到 4.5:1 */}
+                    <span className="mt-0.5 truncate text-[13px] text-ink-3 [.stage_&]:text-ink-2">{spaceCJK(song.artist)}</span>
                   </span>
                 </button>
               </motion.li>

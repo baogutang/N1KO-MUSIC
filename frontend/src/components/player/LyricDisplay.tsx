@@ -21,7 +21,7 @@
  *   都只动 transform，交给合成器；只有当前行挂着
  */
 
-import { useRef, useEffect, useCallback, useMemo, memo, Fragment } from 'react'
+import { useRef, useState, useEffect, useCallback, useMemo, memo, Fragment } from 'react'
 import { cn } from '@/lib/utils'
 import { spaceCJK } from '@/utils/cjkTypography'
 import { useLyrics } from '@/hooks/useLyrics'
@@ -30,6 +30,8 @@ import { useSettingsStore } from '@/store/settingsStore'
 import { usePlayerStore } from '@/store/playerStore'
 import { SPRING_LYRIC, prefersReducedMotion, springEasing } from '@/lib/motion'
 import type { LyricLine, LyricWord } from '@/api/types'
+import { splitCredits, type LyricCredit } from '@/services/lyricCredits'
+import { LYRIC_NEXT, LYRIC_PAST, LYRIC_UNSYNCED } from './lyricTone'
 import { useT } from '@/i18n'
 
 /**
@@ -48,14 +50,7 @@ const INTRO_MIN_MS = 8000
 const STAGGER_MS = 40
 const STAGGER_MAX = 8
 
-/**
- * 全屏：离当前行 1、2、3 行的透明度（下标 = 距离）；更远的用最后一档。
- * 唱过的比没唱的淡一档。没有时间戳的歌词（不知道唱到哪）整篇用 UNSYNCED。
- */
-const NEXT_OPACITY = [1, 0.48, 0.36, 0.28, 0.2]
-const PAST_OPACITY = [1, 0.36, 0.28, 0.22, 0.16]
-const UNSYNCED_OPACITY = 0.72
-const FAR = NEXT_OPACITY.length - 1
+const FAR = LYRIC_NEXT.length - 1
 
 /**
  * 清洗歌词行文本：剥离增强 LRC（A2 逐字时间戳）残留。
@@ -164,7 +159,7 @@ interface LyricDisplayProps {
 }
 
 export const LyricDisplay = memo(function LyricDisplay({
-  lines,
+  lines: allLines,
   currentTimeSec: externalTime,
   variant = 'fullscreen',
   fontScale = 1.4,
@@ -175,6 +170,10 @@ export const LyricDisplay = memo(function LyricDisplay({
   // 自行从 store 订阅 currentTime（如果外部没传）
   const storeTime = usePlayerStore(s => s.currentTime)
   const currentTimeSec = externalTime ?? storeTime
+
+  // 开头的「作词 / 作曲 / 编曲……」收成一行，不占着歌词的位置一句句「唱」过去
+  const songTitle = usePlayerStore(s => s.currentSong?.title)
+  const { credits, lines } = useMemo(() => splitCredits(allLines, songTitle), [allLines, songTitle])
 
   const synced = useMemo(() => lines.some(l => l.time > 0), [lines])
   const hasWords = useMemo(() => lines.some(l => l.words?.length), [lines])
@@ -267,6 +266,8 @@ export const LyricDisplay = memo(function LyricDisplay({
     const list = container.firstElementChild
     if (!list) return
     lyricSpring ??= springEasing(SPRING_LYRIC)
+    // 制作名单也是列表里的一块，排在第一行前面
+    const lead = credits.length > 0 ? 1 : 0
     const height = container.clientHeight
     // 隔得太远（拖进度、点很远的一行）就不错峰了，一起到位
     const far = Math.abs(delta) > height * 1.2
@@ -281,13 +282,13 @@ export const LyricDisplay = memo(function LyricDisplay({
         {
           duration: lyricSpring!.duration,
           easing: lyricSpring!.easing,
-          delay: far ? 0 : Math.min(STAGGER_MAX, Math.max(0, i - activeIndex)) * STAGGER_MS,
+          delay: far ? 0 : Math.min(STAGGER_MAX, Math.max(0, i - lead - activeIndex)) * STAGGER_MS,
           fill: 'backwards',
           composite: 'add',
         },
       )
     })
-  }, [])
+  }, [credits])
 
   // 自动滚动到当前歌词行（高亮行始终居中于容器可视区域）
   const scrollToActive = useCallback(() => {
@@ -393,6 +394,7 @@ export const LyricDisplay = memo(function LyricDisplay({
       )}
         style={stage ? { fontSize: `${Math.min(52, Math.round(lyricsFontSize * fontScale))}px` } : undefined}
       >
+        {credits.length > 0 && <Credits credits={credits} stage={stage} />}
         {rows.map((row, index) => {
           const isActive = isSynced && index === currentIndex
           // 离当前行几行（带正负，封顶）：只有这个数变了的行才重渲染
@@ -423,11 +425,38 @@ export const LyricDisplay = memo(function LyricDisplay({
   )
 })
 
+/** 先露出来的条数：多半是词、曲、编曲 */
+const CREDITS_SHOWN = 3
+
+/** 制作名单：歌词最上面一行小字，多的折起来，点一下全展开 */
+function Credits({ credits, stage }: { credits: LyricCredit[]; stage: boolean }) {
+  const { t } = useT()
+  const [open, setOpen] = useState(false)
+  const more = credits.length - CREDITS_SHOWN
+  const shown = open ? credits : credits.slice(0, CREDITS_SHOWN)
+  const list = shown.map((c, i) => (
+    <span key={i}>{spaceCJK(c.role)} {spaceCJK(c.name)}</span>
+  ))
+  const className = cn(
+    'flex flex-wrap gap-x-4 gap-y-1 text-left font-medium leading-[1.5] text-ink-3',
+    stage ? 'pb-2 text-[14px]' : 'text-[12px]'
+  )
+  if (more <= 0) return <p className={className}>{list}</p>
+  return (
+    <button type="button" onClick={() => setOpen(v => !v)} aria-expanded={open} className={className}>
+      {list}
+      <span className="font-semibold text-ink-2 underline underline-offset-4">
+        {open ? t('action.collapse') : t('lyrics.moreCredits', { count: more })}
+      </span>
+    </button>
+  )
+}
+
 /** 全屏那一行的透明度：当前行不设（交给 is-active），其余按离当前行的远近 */
 function rowOpacity(near: number | null, isActive: boolean): number | undefined {
   if (isActive) return undefined
-  if (near === null) return UNSYNCED_OPACITY
-  return near < 0 ? PAST_OPACITY[Math.min(FAR, -near)] : NEXT_OPACITY[Math.min(FAR, near)]
+  if (near === null) return LYRIC_UNSYNCED
+  return near < 0 ? LYRIC_PAST[Math.min(FAR, -near)] : LYRIC_NEXT[Math.min(FAR, near)]
 }
 
 /**
@@ -489,9 +518,10 @@ const LyricRow = memo(function LyricRow({
       if (tk.glued && groups.length) groups[groups.length - 1].push(tk)
       else groups.push([tk])
     }
-    const word = (tk: WordToken, key: number) => (
+    // 组里面的词彼此紧挨着，前后的空格由外面补
+    const word = (tk: WordToken, key: number, grouped = false) => (
       <Fragment key={key}>
-        {tk.lead}
+        {!grouped && tk.lead}
         <span className="lyric-w">
           {tk.text}
           {/* 亮的那一层只在唱到这一行时挂上：绝对定位，不占位置，挂上摘下都不重排 */}
@@ -501,14 +531,21 @@ const LyricRow = memo(function LyricRow({
             </span>
           )}
         </span>
-        {tk.tail}
+        {!grouped && tk.tail}
       </Fragment>
     )
     let n = 0
     body = groups.map((group, gi) => (
       group.length === 1
         ? word(group[0], n++)
-        : <span key={`g${gi}`} className="whitespace-nowrap">{group.map(tk => word(tk, n++))}</span>
+        : (
+          <Fragment key={`g${gi}`}>
+            {group[0].lead}
+            <span className="whitespace-nowrap">{group.map(tk => word(tk, n++, true))}</span>
+            {/* 空格要放在不折行的组外面：留在里面，两组之间就没有能折行的地方，长句会冲出屏幕 */}
+            {group[group.length - 1].tail}
+          </Fragment>
+        )
     ))
   }
 
@@ -527,10 +564,10 @@ const LyricRow = memo(function LyricRow({
           ? 'is-active scale-100 opacity-100'
           : stage
             ? 'scale-[0.97]'
-            : isPast ? 'opacity-[var(--lyric-past,0.36)]' : 'opacity-[var(--lyric-next,0.52)]',
+            : isPast ? 'opacity-[0.64]' : 'opacity-[0.7]',
         wiping && 'is-wiping',
         isClickable ? 'cursor-pointer select-none' : 'select-none',
-        isClickable && !isActive && !stage && 'hover:opacity-70',
+        isClickable && !isActive && !stage && 'hover:opacity-90',
       )}
       style={fontSize ? { fontSize: `${fontSize}px` } : opacity !== undefined ? { opacity } : undefined}
     >
@@ -539,7 +576,7 @@ const LyricRow = memo(function LyricRow({
       {translation && (
         <span
           className={cn(
-            'lyric-trans block font-medium tracking-normal opacity-70',
+            'lyric-trans block font-medium tracking-normal',
             stage ? 'mt-[0.3em] text-[0.6em] leading-[1.35]' : 'mt-1 text-[12px] leading-[1.4]',
           )}
         >

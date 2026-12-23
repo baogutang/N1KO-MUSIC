@@ -2,6 +2,7 @@
  * @vitest-environment happy-dom
  *
  * 歌词带译文：每句原文下面跟一行小字译文；设置里关掉就不显示。
+ * 开头的制作名单收成一行；带连字符的英文长句要能折行。
  * 译文不能混进逐字填色（.lyric-w），也不能变成单独一行（那会把高亮和点击跳转错开一行）。
  */
 
@@ -41,12 +42,12 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-function render(variant: 'fullscreen' | 'panel') {
+function render(variant: 'fullscreen' | 'panel', lines = LINES) {
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
   act(() => {
-    root!.render(<LyricDisplay lines={LINES} currentTimeSec={6} variant={variant} />)
+    root!.render(<LyricDisplay lines={lines} currentTimeSec={6} variant={variant} />)
   })
   return host
 }
@@ -65,5 +66,35 @@ describe('歌词译文', () => {
     const el = render('fullscreen')
     expect(el.querySelector('.lyric-trans')).toBeNull()
     expect(el.textContent).toContain('Hello')
+  })
+})
+
+describe('开头的制作名单', () => {
+  const CREDITS: LyricLine[] = ['作词 : 甲', '作曲 : 乙', '编曲 : 丙', '吉他 : 丁', '混音 : 戊']
+    .map((text, i) => ({ time: i * 1000, text }))
+
+  it('收成一行小字，不算歌词；多的折起来，点开才全列', () => {
+    const el = render('fullscreen', [...CREDITS, ...LINES])
+    expect([...el.querySelectorAll('p.lyric-line')].map(p => p.textContent)).toEqual(['Hello你好', 'World'])
+    const list = el.querySelector<HTMLButtonElement>('button[aria-expanded]')!
+    expect(list.textContent).toMatch(/作词\s?甲/)
+    expect(list.textContent).not.toContain('戊')
+    act(() => list.click())
+    expect(list.textContent).toContain('戊')
+  })
+})
+
+describe('逐字歌词的折行', () => {
+  it('拆成音节的词整个不折行，词与词之间的空格在外面（那里才折得了行）', () => {
+    // happy-dom 没有 WAAPI；没有它组件就不逐字排
+    Element.prototype.animate = vi.fn(() => ({ cancel: vi.fn(), pause: vi.fn() })) as unknown as typeof Element.prototype.animate
+    const words = ['Fah-', 'fah ', 'la-', 'la ', 'end'].map((text, i) => ({ time: 5000 + i * 200, duration: 200, text }))
+    const el = render('fullscreen', [{ time: 5000, text: 'Fah-fah la-la end', words }])
+    const groups = [...el.querySelectorAll('.lyric-line .whitespace-nowrap')]
+    expect(groups).toHaveLength(2)
+    for (const group of groups) {
+      expect(group.lastChild!.textContent, '组里最后一个节点是词，不是空格').not.toBe(' ')
+      expect(group.nextSibling?.textContent).toBe(' ')
+    }
   })
 })

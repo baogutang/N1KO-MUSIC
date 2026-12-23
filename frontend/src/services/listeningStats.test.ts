@@ -179,23 +179,43 @@ describe('computeListeningStats', () => {
     expect(stats?.plays).toBe(0)
   })
 
-  it('日历图按范围给出桶数,最后一桶是今天', () => {
+  it('7 天、30 天按天分柱,最后一根是今天', () => {
     const events = [event(song('a'), 'completed', QUALIFIED_SECONDS, NOW)]
-    expect(computeListeningStats(events, 7, NOW)?.daily).toHaveLength(7)
+    expect(computeListeningStats(events, 7, NOW)?.timeline).toHaveLength(7)
 
-    const monthly = computeListeningStats(events, 30, NOW)
-    expect(monthly?.daily).toHaveLength(30)
-    expect(monthly?.daily.at(-1)?.plays).toBe(1)
-    expect(monthly?.daily[0].plays).toBe(0)
+    const month = computeListeningStats(events, 30, NOW)!.timeline
+    expect(month).toHaveLength(30)
+    expect(month.every(bucket => bucket.unit === 'day')).toBe(true)
+    expect(month.at(-1)?.seconds).toBe(QUALIFIED_SECONDS)
+    expect(month[0].seconds).toBe(0)
   })
 
-  it('range 为 all 时日历图不超过 30 桶', () => {
+  it('半年和全部按月分柱,全部最多一年', () => {
+    const events = [
+      event(song('a'), 'completed', QUALIFIED_SECONDS, NOW),
+      event(song('b'), 'completed', QUALIFIED_SECONDS, new Date(2026, 5, 30, 20).getTime()),
+    ]
+    const half = computeListeningStats(events, 180, NOW)!.timeline
+    expect(half.every(bucket => bucket.unit === 'month')).toBe(true)
+    expect(half.at(-1)?.start).toBe(new Date(2026, 6, 1).getTime())
+    expect(half.at(-1)?.seconds).toBe(QUALIFIED_SECONDS)
+    expect(half.at(-2)?.seconds).toBe(QUALIFIED_SECONDS)
+
+    // 从第一次听歌那个月画起,不拿空白凑满一年
+    expect(computeListeningStats(events, 'all', NOW)!.timeline).toHaveLength(2)
+    const long = [...events, event(song('c'), 'completed', QUALIFIED_SECONDS, NOW - 900 * DAY)]
+    expect(computeListeningStats(long, 'all', NOW)!.timeline).toHaveLength(12)
+  })
+
+  it('榜单带着最近听的那首歌,封面和播放都从它取', () => {
+    const early = song('a', { title: '旧标签' })
+    const late = song('a', { title: '新标签' })
     const stats = computeListeningStats(
-      [event(song('a'), 'completed', QUALIFIED_SECONDS, NOW - 900 * DAY)],
-      'all',
+      [event(late, 'completed', QUALIFIED_SECONDS, NOW), event(early, 'completed', QUALIFIED_SECONDS, NOW - DAY)],
+      7,
       NOW
     )
-    expect(stats!.daily.length).toBeLessThanOrEqual(30)
+    expect(stats?.topSongs[0]).toMatchObject({ title: '新标签', count: 2, song: { id: 'a' } })
   })
 
   it('榜单按次数排序,跳过的歌不污染最爱榜', () => {

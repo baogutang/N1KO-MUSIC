@@ -5,19 +5,24 @@
  * （Subsonic savePlayQueue，1.12.0 起就有），不需要自建后端。
  *
  * 做成吸顶工具栏下面一枚安静的玻璃胶囊而不是弹窗：它不该打断你，只是告诉你有这么回事。
+ * 首页最上面那一块说的就是同一首歌，在首页不再挂这一条（电视的首页除外）。
  * 「继续播放」本身就是一个播放动作，所以是这条胶囊里唯一的青柠键。
  */
 
+import { useLocation } from 'react-router-dom'
 import { Devices, Play, X } from '@phosphor-icons/react'
 import { useRemoteQueueOffer } from '@/hooks/useQueueSync'
 import { Button } from '@/components/ui/button'
 import { formatDuration } from '@/utils/formatters'
+import { useTvMode } from '@/lib/tv'
 import { useT } from '@/i18n'
 
 export function ResumeOffer() {
   const { t } = useT()
   const { offer, accept, dismiss } = useRemoteQueueOffer()
-  if (!offer) return null
+  const { pathname } = useLocation()
+  const tv = useTvMode()
+  if (!offer || (pathname === '/' && !tv)) return null
 
   const current = offer.currentId
     ? offer.songs.find(s => s.id === offer.currentId)

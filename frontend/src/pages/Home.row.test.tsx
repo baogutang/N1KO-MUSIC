@@ -29,8 +29,8 @@ vi.mock('@/hooks/useServerQueries', async importOriginal => ({
 vi.mock('@/hooks/usePersonalizedRecommendations', () => ({
   usePersonalizedRecommendations: vi.fn(() => ({ profile: undefined, data: undefined, isFetching: false, refresh: vi.fn() })),
 }))
-vi.mock('@/components/sources/SourceShelves', () => ({
-  MergedDailyRail: () => null,
+vi.mock('@/components/sources/SourceShelves', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/components/sources/SourceShelves')>()),
   SourceCollections: () => null,
   SourceTopListsRail: () => null,
   SourceRecommendSheetsRail: () => null,

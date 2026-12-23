@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { deriveListeningOutcome } from '@/services/listeningHistory'
-import { buildRediscovery } from './rediscovery'
+import { buildRediscovery, mixRediscovery, type RediscoveryEntry } from './rediscovery'
 import type { ListeningEvent } from '@/services/listeningHistory'
 import type { Song } from '@/api/types'
 import { setLocale } from '@/i18n'
@@ -169,5 +169,20 @@ describe('通用约束', () => {
   it('每一栏都受 limit 限制', () => {
     const events = Array.from({ length: 30 }, (_, i) => event(`s${i}`, NOW - 100 * DAY))
     expect(buildRediscovery(events, NOW, 5).onceOnly).toHaveLength(5)
+  })
+})
+
+describe('三份合成一份', () => {
+  const entry = (id: string) => ({ song: song(id), note: '' }) as RediscoveryEntry
+
+  it('轮流取、不重复，空的那份跳过', () => {
+    const all = {
+      anniversary: [entry('a')],
+      dormant: [entry('b'), entry('a'), entry('c')],
+      onceOnly: [entry('d'), entry('e')],
+    }
+    expect(mixRediscovery(all, 10).map(e => e.song.id)).toEqual(['a', 'b', 'd', 'e', 'c'])
+    expect(mixRediscovery(all, 2).map(e => e.song.id)).toEqual(['a', 'b'])
+    expect(mixRediscovery({ anniversary: [], dormant: [], onceOnly: [] }, 5)).toEqual([])
   })
 })

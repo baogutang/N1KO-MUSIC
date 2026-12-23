@@ -118,7 +118,7 @@ export default function TopListDetail() {
             description={t('sources.topListEmptyDesc')}
           />
         ) : (
-          <SongList songs={songs} showCover showAlbum showIndex sourceBadge />
+          <SongList songs={songs} showCover showAlbum showIndex ranked sourceBadge />
         )}
         {/* 原始异常只给开发态 */}
         {import.meta.env.DEV && isError && (

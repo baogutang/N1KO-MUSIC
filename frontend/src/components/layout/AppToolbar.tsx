@@ -4,7 +4,7 @@
  * 左：侧栏收起时的展开键、后退 / 前进
  * 中：栏目名——页面自己的大标题滚出视野后才浮现（iOS 的大标题收拢）
  * 右：宽窗口是搜索胶囊 + 面板开关；中、窄窗口是「更多」菜单，
- *     收着导航放不下的入口、车载模式、明暗与断开连接（原底部「更多」+ 用户菜单）
+ *     收着设置、车载模式、明暗与断开连接
  *
  * 内容滚到底下时铺上半透明纸色与模糊（滚动边缘效果）；三条提示横幅挂在它下面一起吸顶。
  * 空白处是 Tauri 的窗口拖拽区；macOS 桌面壳下侧栏收起时让出红黄绿三个键的位置。
@@ -32,7 +32,6 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { prefetchRoute } from '@/routes/lazyRoutes'
 import { useT } from '@/i18n'
-import { MORE_NAV } from './navItems'
 import { sectionKeyFor } from './sections'
 import { useShellLayout } from './useShellLayout'
 import { useTvMode } from '@/lib/tv'
@@ -75,17 +74,6 @@ function MoreMenu() {
               <DropdownMenuSeparator />
             </>
           )}
-          {MORE_NAV.map(({ to, labelKey, icon: Icon }) => (
-            <DropdownMenuItem
-              key={to}
-              onMouseEnter={() => prefetchRoute(to)}
-              onTouchStart={() => prefetchRoute(to)}
-              onClick={() => navigate(to)}
-            >
-              <Icon size={16} className="mr-2" />
-              {t(labelKey)}
-            </DropdownMenuItem>
-          ))}
           {/* 车载模式放在这里而不是只藏在全屏播放器的「更多」里：真要开车的人不会为了进它连点四层 */}
           <DropdownMenuItem onClick={() => setCarMode(true)}>
             <SteeringWheel size={16} className="mr-2" />

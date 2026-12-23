@@ -8,7 +8,7 @@
  * - SongRow 用 React.memo 包装，避免父组件更新时全列表重渲染
  */
 
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { useNavigate } from 'react-router-dom'
 import {
@@ -28,7 +28,9 @@ import {
   CaretDown,
   Check,
 } from '@phosphor-icons/react'
+import { findScrollParent, toolbarHeight } from '@/lib/scrollParent'
 import { cn } from '@/lib/utils'
+import { useWindowClass } from '@/lib/platform'
 import { ImageWithFallback } from '@/components/common/ImageWithFallback'
 import { AddToPlaylistDialog } from '@/components/music/AddToPlaylistDialog'
 import { SourceBadge } from '@/components/sources/SourceBadge'
@@ -48,6 +50,7 @@ import { startRadio } from '@/services/radio'
 import { toast } from '@/components/ui/use-toast'
 import { playAllInOrder, playNextInQueue, playListFrom } from '@/utils/playActions'
 import { useListSelection } from '@/hooks/useListSelection'
+import { fileKey, liveMissingKeys, useMissingFilesStore } from '@/store/missingFilesStore'
 import { SelectionBar, type SelectionBarAction } from '@/components/music/SelectionBar'
 import { HeartGlyph } from '@/components/player/glyphs'
 import { useT } from '@/i18n'
@@ -113,6 +116,12 @@ function SourceSwitchMenu({ song, alternates, onPick }: {
   )
 }
 
+/** 从外面指挥列表滚动（曲库的字母轨用） */
+export interface SongListHandle {
+  /** 把第 index 首（连同它上面的分组标题）滚到工具栏下面 */
+  scrollToIndex: (index: number) => void
+}
+
 interface SongListProps {
   /**
    * 从当前上下文移除这首歌（目前只有歌单详情用到）。
@@ -125,8 +134,10 @@ interface SongListProps {
   showCover?: boolean
   /** 是否显示专辑名列 */
   showAlbum?: boolean
-  /** 是否显示行号 */
+  /** 是否显示行号；手机上有封面的行会让位给歌名，除非它是名次（ranked） */
   showIndex?: boolean
+  /** 行号是榜单名次，再窄也要留着 */
+  ranked?: boolean
   className?: string
   onPlaylistAdd?: (song: Song) => void
   /** 关掉多选（队列抽屉这类自身已有拖拽语义的列表用得上） */
@@ -139,6 +150,17 @@ interface SongListProps {
   onReplace?: (index: number, song: Song) => void
   /** 只画前几行（电视首页的「今天听什么」）；点哪一行照样从整张列表接着放 */
   maxRows?: number
+  /** 分组标题：下标 → 画在这一行上面的标题（首字母、日期） */
+  headings?: ReadonlyMap<number, string>
+  /** 右边那格原本是时长，返回文字就换成它（播放次数、几点听的） */
+  metaOf?: (song: Song, index: number) => string | undefined
+  /** 跟在歌手后面的一句（「12 次」「3 个月没听了」） */
+  noteOf?: (song: Song, index: number) => string | undefined
+  /** 紧凑行：只留封面、歌名、歌手和「更多」，给一行摆两三首的网格用；手机上一律是它 */
+  compact?: boolean
+  listRef?: React.Ref<SongListHandle>
+  /** 工具栏下面第一首的下标变了（字母轨据此点亮当前字母） */
+  onTopIndexChange?: (index: number) => void
 }
 
 export function SongList({
@@ -146,6 +168,7 @@ export function SongList({
   showCover = true,
   showAlbum = true,
   showIndex = true,
+  ranked = false,
   className,
   onPlaylistAdd,
   onRemove,
@@ -154,8 +177,21 @@ export function SongList({
   getAlternates,
   onReplace,
   maxRows,
+  headings,
+  metaOf,
+  noteOf,
+  compact = false,
+  listRef,
+  onTopIndexChange,
 }: SongListProps) {
   const { t } = useT()
+  /**
+   * 手机一行放不下序号、爱心和时长：三样加起来占掉大半行，歌名只剩四五个字母。
+   * 收藏在「更多」里也有；右边那格要是换成了别的话（几点听的、播放次数），就挪到歌手后面。
+   */
+  const phone = useWindowClass() === 'compact'
+  const tight = compact || phone
+  const withIndex = showIndex && (!phone || !showCover || ranked)
   // 只订阅 id 和 isPlaying，不订阅 currentTime，避免高频重渲染
   const currentSongId = usePlayerStore(s => s.currentSong?.id)
   const isPlaying = usePlayerStore(s => s.isPlaying)
@@ -207,6 +243,9 @@ export function SongList({
     [servers]
   )
   const activeServerId = useServerStore(s => s.activeServerId)
+  // 已经问明白文件不在服务器上的歌：整张表算一次，行里只拿一个布尔量
+  const missing = useMissingFilesStore(s => s.missing)
+  const missingKeys = useMemo(() => liveMissingKeys(missing), [missing])
   // 只调一次：返回值已按内容 memo（引用只随能力/探测结果变），整个对象可以
   // 进 rowCapsOf 与批量操作的依赖；renderRow 仍只解构布尔量，SongRow 的 memo 不受影响
   const primaryCaps = useServerCapabilities()
@@ -344,6 +383,8 @@ export function SongList({
   }, [clearSelection, t, sourceCaps, primaryCaps])
 
   const renderRow = useCallback((song: Song, index: number) => {
+    const note = noteOf?.(song, index)
+    const movedMeta = phone && !compact ? metaOf?.(song, index) : undefined
     /**
      * 这一行来源的能力快照。取不到时（歌曲来自已断开的源、或者根本没跑聚合
      * 链路的旧调用方）回落主库那几项——那正是改动前的行为，不因为多源改造
@@ -365,7 +406,7 @@ export function SongList({
         isPlaying={isPlaying && currentSongId === song.id}
         showCover={showCover}
         showAlbum={showAlbum}
-        showIndex={showIndex}
+        showIndex={withIndex}
         sourceBadge={sourceBadge}
         alternates={getAlternates?.(index)}
         onReplace={onReplace}
@@ -381,22 +422,40 @@ export function SongList({
         selectionActive={selectionActive}
         onRowClick={selectable ? handleRowClick : undefined}
         onLongPress={selectable ? handleRowLongPress : undefined}
+        fileGone={missingKeys.has(fileKey(song))}
+        meta={metaOf?.(song, index)}
+        note={movedMeta && note ? `${movedMeta}\u2002${note}` : movedMeta ?? note}
+        compact={tight}
       />
     )
-  }, [currentSongId, isPlaying, showCover, showAlbum, showIndex, sourceBadge, getAlternates, onReplace, handlePlayIndex,
+  }, [missingKeys, metaOf, noteOf, compact, phone, tight, currentSongId, isPlaying, showCover, showAlbum, withIndex, sourceBadge, getAlternates, onReplace, handlePlayIndex,
       handlePlaylistAdd, handleToggleStar, sourceCaps, sourceAccountVip, activeServerId,
       primaryShares, primaryRating, primaryFavorites, primaryRadio,
       handleShare, handleRadio, isSelected, selectionActive, selectable,
       handleRowClick, handleRowLongPress, onRemove])
 
+  // 行自带 12px 内边距（悬停底色要用），往外让出来，封面才和页面标题对齐
+  const listClass = cn('-mx-3', className)
+
   return (
     <>
       {songs.length > VIRTUALIZE_THRESHOLD && !maxRows ? (
-        <VirtualSongRows songs={songs} className={className} renderRow={renderRow} />
+        <VirtualSongRows
+          songs={songs}
+          className={listClass}
+          renderRow={renderRow}
+          headings={headings}
+          listRef={listRef}
+          onTopIndexChange={onTopIndexChange}
+        />
       ) : (
-        <div className={cn('song-list flex flex-col', className)}>
-          {(maxRows ? songs.slice(0, maxRows) : songs).map(renderRow)}
-        </div>
+        <PlainSongRows
+          songs={maxRows ? songs.slice(0, maxRows) : songs}
+          className={listClass}
+          renderRow={renderRow}
+          headings={headings}
+          listRef={listRef}
+        />
       )}
 
       {selectable && (
@@ -449,18 +508,54 @@ const canDragRows = typeof window !== 'undefined' && window.matchMedia('(any-poi
 const LONG_PRESS_MS = 480
 /** 长按期间允许的手指位移，超过就当成滚动 */
 const LONG_PRESS_SLOP = 10
-/** 行高估计值：40px 封面 + 上下 10px 内边距 + 1px 分隔线 */
-const ESTIMATED_ROW_HEIGHT = 61
+/** 行高估计值：44px 封面 + 上下 8px 内边距；分组标题另算 */
+const ESTIMATED_ROW_HEIGHT = 60
+const ESTIMATED_HEADING_HEIGHT = 48
 
-/** 找到最近的可滚动祖先。列表本身不滚动，滚的是 MainLayout 里的 <main>。 */
-function findScrollParent(el: HTMLElement | null): HTMLElement | null {
-  let node = el?.parentElement ?? null
-  while (node) {
-    const style = getComputedStyle(node)
-    if (/(auto|scroll|overlay)/.test(style.overflowY)) return node
-    node = node.parentElement
-  }
-  return null
+/** 分组标题：首字母、日期 */
+function RowHeading({ text }: { text: string }) {
+  return (
+    <h3 className="num flex h-12 items-end px-3 pb-1.5 font-display text-[17px] font-semibold leading-none tracking-[-0.01em] text-ink-2">
+      {text}
+    </h3>
+  )
+}
+
+/** 短列表：整张实挂 */
+function PlainSongRows({
+  songs, className, renderRow, headings, listRef,
+}: {
+  songs: Song[]
+  className?: string
+  renderRow: (song: Song, index: number) => React.ReactNode
+  headings?: ReadonlyMap<number, string>
+  listRef?: React.Ref<SongListHandle>
+}) {
+  const containerRef = useRef<HTMLDivElement>(null)
+  useImperativeHandle(listRef, () => ({
+    scrollToIndex: index => {
+      const row = containerRef.current?.querySelector<HTMLElement>(`[data-song-index="${index}"]`)
+      const scroller = findScrollParent(containerRef.current)
+      if (!row || !scroller) return
+      const target = headings?.has(index) ? (row.previousElementSibling ?? row) : row
+      scroller.scrollTop += target.getBoundingClientRect().top
+        - scroller.getBoundingClientRect().top - toolbarHeight(scroller)
+    },
+  }), [headings])
+  return (
+    <div ref={containerRef} className={cn('song-list flex flex-col', className)}>
+      {songs.map((song, index) => {
+        const heading = headings?.get(index)
+        const row = renderRow(song, index)
+        return heading === undefined ? row : (
+          <React.Fragment key={`h-${index}-${song.id}`}>
+            <RowHeading text={heading} />
+            {row}
+          </React.Fragment>
+        )
+      })}
+    </div>
+  )
 }
 
 /**
@@ -474,10 +569,16 @@ function VirtualSongRows({
   songs,
   className,
   renderRow,
+  headings,
+  listRef,
+  onTopIndexChange,
 }: {
   songs: Song[]
   className?: string
   renderRow: (song: Song, index: number) => React.ReactNode
+  headings?: ReadonlyMap<number, string>
+  listRef?: React.Ref<SongListHandle>
+  onTopIndexChange?: (index: number) => void
 }) {
   const containerRef = useRef<HTMLDivElement>(null)
   const [scrollEl, setScrollEl] = useState<HTMLElement | null>(null)
@@ -532,12 +633,30 @@ function VirtualSongRows({
   const virtualizer = useVirtualizer({
     count: songs.length,
     getScrollElement: () => scrollEl,
-    estimateSize: () => ESTIMATED_ROW_HEIGHT,
+    estimateSize: index => ESTIMATED_ROW_HEIGHT + (headings?.has(index) ? ESTIMATED_HEADING_HEIGHT : 0),
     overscan: 12,
     scrollMargin,
+    scrollPaddingStart: toolbarHeight(scrollEl),
   })
 
+  // 换了排法：同一个下标上的行可能多了或少了分组标题，量过的高度作废
+  const headingsRef = useRef(headings)
+  useLayoutEffect(() => {
+    if (headingsRef.current === headings) return
+    headingsRef.current = headings
+    virtualizer.measure()
+  }, [headings, virtualizer])
+
+  useImperativeHandle(listRef, () => ({
+    scrollToIndex: index => virtualizer.scrollToIndex(index, { align: 'start' }),
+  }), [virtualizer])
+
   const items = virtualizer.getVirtualItems()
+
+  const topIndex = onTopIndexChange
+    ? virtualizer.getVirtualItemForOffset((virtualizer.scrollOffset ?? 0) + toolbarHeight(scrollEl) + 1)?.index ?? 0
+    : 0
+  useEffect(() => { onTopIndexChange?.(topIndex) }, [onTopIndexChange, topIndex])
 
   // 兜底：容器还没有尺寸时虚拟化算不出可视区间。与其给用户一个空列表，
   // 不如先实挂开头的一屏，等尺寸就绪后 sizeEpoch 推进再切回虚拟化。
@@ -568,6 +687,7 @@ function VirtualSongRows({
           className="absolute left-0 w-full"
           style={{ transform: `translateY(${item.start - scrollMargin}px)` }}
         >
+          {headings?.has(item.index) && <RowHeading text={headings.get(item.index)!} />}
           {renderRow(songs[item.index], item.index)}
         </div>
       ))}
@@ -606,6 +726,11 @@ interface SongRowProps {
   /** 返回 true 表示这次点击被选择逻辑吃掉了，不要播放 */
   onRowClick?: (index: number, event: React.MouseEvent) => boolean
   onLongPress?: (index: number) => void
+  /** 服务器明确说过这首歌的文件不在了：封面变灰、写明原因，仍然点得动（文件可能刚放回去） */
+  fileGone?: boolean
+  meta?: string
+  note?: string
+  compact?: boolean
 }
 
 // React.memo：只有 props 变化时才重渲染，播放进度更新不会触发歌曲行重渲染
@@ -633,6 +758,10 @@ const SongRow = React.memo(function SongRow({
   selectionActive,
   onRowClick,
   onLongPress,
+  fileGone = false,
+  meta,
+  note,
+  compact = false,
 }: SongRowProps) {
   // 收藏状态直接读缓存里的这一条：mutation 的 onMutate 会同步就地改写缓存，
   // 视觉反馈依然是即时的，而且失败回滚也走同一条通路，不会出现两套真相。
@@ -760,6 +889,7 @@ const SongRow = React.memo(function SongRow({
       onTouchMove={handleTouchMove}
       onTouchEnd={cancelPress}
       onTouchCancel={cancelPress}
+      data-song-index={index}
       aria-selected={selectionActive ? !!selected : undefined}
       data-selected={selected ? '' : undefined}
     >
@@ -805,7 +935,7 @@ const SongRow = React.memo(function SongRow({
 
       {/* 小封面：44px，圆角随尺寸、一圈极细的内描边 */}
       {showCover && (
-        <div className="cover-frame h-11 w-11 flex-shrink-0 rounded-[9px] shadow-sm">
+        <div className={cn('cover-frame h-11 w-11 flex-shrink-0 rounded-[9px] shadow-sm', fileGone && 'opacity-45 grayscale')}>
           <ImageWithFallback
             src={coverUrl}
             alt={song.album}
@@ -822,7 +952,7 @@ const SongRow = React.memo(function SongRow({
       <div className="flex-1 min-w-0">
         <p className={cn(
           'song-title text-[15px] font-semibold leading-snug line-clamp-1 transition-colors duration-2',
-          isCurrentSong ? 'text-leaf' : 'text-ink'
+          isCurrentSong ? 'text-leaf' : fileGone ? 'text-ink-3' : 'text-ink'
         )}>
           {spaceCJK(song.title)}
           {/* VIP 标识抽成 VipTag（队列抽屉 / 播放条共用同一枚，样式见那里） */}
@@ -834,7 +964,7 @@ const SongRow = React.memo(function SongRow({
           ))}
         </p>
         {/* 截断放在按钮自己身上：WebKit 的 line-clamp 遇到行内块（button）不论放不放得下都补「…」 */}
-        <p className="mt-0.5 flex min-w-0 text-[13.5px] text-ink-3">
+        <p className="mt-0.5 flex min-w-0 gap-x-2.5 text-[13.5px] text-ink-3">
           <button
             type="button"
             onClick={handleNavigateArtist}
@@ -843,13 +973,15 @@ const SongRow = React.memo(function SongRow({
               song.artistId ? 'cursor-pointer hover:text-leaf' : ''
             )}
           >
-            {spaceCJK(song.artist)}
+            {song.artist ? spaceCJK(song.artist) : t('artist.unknown')}
           </button>
+          {note && <span className="num flex-none">{note}</span>}
+          {fileGone && <span className="flex-none text-warn-ink">{t('song.fileGone')}</span>}
         </p>
       </div>
 
       {/* 专辑名（大屏才显示）*/}
-      {showAlbum && (
+      {showAlbum && !compact && (
         <div className="hidden min-w-0 flex-1 px-4 wide:block">
           <p className="flex min-w-0 text-[13.5px] text-ink-3">
             <button
@@ -867,7 +999,7 @@ const SongRow = React.memo(function SongRow({
       )}
 
       {/* 收藏（CSS hover 控制显隐）；来源不声明 favorites 时整个按钮不出现 */}
-      {canFavorite && (
+      {canFavorite && !compact && (
         <button
           onClick={handleToggleStar}
           className={cn(
@@ -885,9 +1017,11 @@ const SongRow = React.memo(function SongRow({
       )}
 
       {/* 时长：mono tabular */}
-      <span className="num w-12 flex-shrink-0 text-right text-[13px] text-ink-3">
-        {formatDuration(song.duration)}
-      </span>
+      {!compact && (
+        <span className="num w-14 flex-shrink-0 text-right text-[13px] text-ink-3">
+          {meta ?? formatDuration(song.duration)}
+        </span>
+      )}
 
       {/* 更多操作（CSS hover 控制显隐）*/}
       <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>

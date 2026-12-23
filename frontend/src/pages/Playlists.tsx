@@ -26,6 +26,7 @@ import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { spaceCJK } from '@/utils/cjkTypography'
 import { ImportPlaylistDialog } from '@/components/music/ImportPlaylistDialog'
+import { HeaderButton, LibraryHeader } from '@/components/library/LibraryHeader'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ErrorState } from '@/components/common/ErrorState'
 import { useT } from '@/i18n'
@@ -187,26 +188,15 @@ export default function Playlists() {
 
   return (
     <div className="pt-2 regular:pt-4">
-      {/* 页头：大标题 + 总数；右侧 导入（中性胶囊）与 新建（青柠，这一屏唯一的主键） */}
-      <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
-        <div className="min-w-0">
-          <h1 className="font-display text-[34px] font-bold leading-[1.05] tracking-[-0.03em] text-ink regular:text-[44px]">
-            {t('nav.playlists')}
-          </h1>
-          {!isLoading && totalCount >= 0 && (
-            <p className="num mt-3 text-[14px] font-medium text-ink-3">
-              {t('playlist.count', { count: totalCount })}
-            </p>
-          )}
-        </div>
-        <div className="flex flex-shrink-0 flex-wrap items-center gap-3">
+      {/* 与曲库另外三页同一个页头；右侧 导入（中性胶囊）与 新建（青柠，这一屏唯一的主键） */}
+      <LibraryHeader
+        segment="playlists"
+        count={!isLoading && totalCount >= 0 ? t('playlist.count', { count: totalCount }) : undefined}
+        actions={<>
           {/* 导入拆两项：文件（M3U/XSPF）与跨源歌单（阶段 5） */}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="secondary">
-                <UploadSimple size={18} />
-                {t('action.import')}
-              </Button>
+              <HeaderButton variant="secondary" icon={<UploadSimple size={18} />} label={t('action.import')} />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               <DropdownMenuItem onClick={() => setShowImport(true)}>
@@ -219,12 +209,13 @@ export default function Playlists() {
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
-          <Button onClick={() => setShowCreate(true)}>
-            <Plus size={18} weight="bold" />
-            {t('empty.playlists.action')}
-          </Button>
-        </div>
-      </header>
+          <HeaderButton
+            icon={<Plus size={18} weight="bold" />}
+            label={t('empty.playlists.action')}
+            onClick={() => setShowCreate(true)}
+          />
+        </>}
+      />
 
       {/*
        * 歌单封面墙（复核 F12：骨架只在分节内显示）。
@@ -497,7 +488,7 @@ function LocalPlaylistViewDialog({
         )}
         {songs.length > 0 && (
           <div className="max-h-[50vh] overflow-y-auto">
-            <SongList songs={songs} showCover showAlbum showIndex sourceBadge />
+            <SongList songs={songs} showCover showAlbum showIndex sourceBadge className="mx-0" />
           </div>
         )}
         <div className="flex justify-end gap-3 pt-1">

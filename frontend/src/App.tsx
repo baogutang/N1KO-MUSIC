@@ -19,9 +19,7 @@ import {
   PlaylistsPage,
   PlaylistDetailPage,
   FavoritesPage,
-  HistoryPage,
-  StatsPage,
-  IssuePage,
+  ListeningPage,
   OpenLinkPage,
   SettingsPage,
   RecommendationsPage,
@@ -111,9 +109,11 @@ export default function App() {
               <Route path="playlists" element={<PlaylistsPage />} />
               <Route path="playlists/:id" element={<PlaylistDetailPage />} />
               <Route path="favorites" element={<FavoritesPage />} />
-              <Route path="history" element={<HistoryPage />} />
-              <Route path="stats" element={<StatsPage />} />
-              <Route path="issue" element={<IssuePage />} />
+              <Route path="listening" element={<ListeningPage />} />
+              {/* 旧地址：这三页合成了「我的听歌」，书签和历史记录照样能用 */}
+              <Route path="history" element={<Navigate to="/listening" replace />} />
+              <Route path="stats" element={<Navigate to="/listening" replace />} />
+              <Route path="issue" element={<Navigate to="/listening" replace />} />
               {/* 深链接落点：web+n1ko:// 由 PWA 转成这个路径 */}
               <Route path="open" element={<OpenLinkPage />} />
               <Route path="settings" element={<SettingsPage />} />

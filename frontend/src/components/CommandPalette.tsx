@@ -13,7 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   MagnifyingGlass, MusicNote, Disc, MicrophoneStage, ListBullets,
-  Play, SkipForward, Shuffle, ArrowsClockwise, Moon, House, Gear,
+  Play, SkipForward, Shuffle, ArrowsClockwise, Moon, House, Gear, ChartBar,
 } from '@phosphor-icons/react'
 import { cn } from '@/lib/utils'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
@@ -131,7 +131,7 @@ export function CommandPalette() {
       { id: 'nav-playlists', label: t('nav.playlists'), keywords: 'playlists gedan', icon: <ListBullets size={18} />, run: () => navigate('/playlists') },
       { id: 'nav-recommend', label: t('nav.recommendations'), keywords: 'recommend tuijian', icon: <ArrowsClockwise size={18} />, run: () => navigate('/recommendations') },
       { id: 'nav-favorites', label: t('nav.favorites'), keywords: 'favorites shoucang', icon: <Disc size={18} />, run: () => navigate('/favorites') },
-      { id: 'nav-stats', label: t('nav.stats'), keywords: 'stats tongji', icon: <Disc size={18} />, run: () => navigate('/stats') },
+      { id: 'nav-listening', label: t('nav.listening'), keywords: 'listening stats history tongji lishi wodetingge', icon: <ChartBar size={18} />, run: () => navigate('/listening') },
       { id: 'nav-settings', label: t('nav.settings'), keywords: 'settings shezhi preferences', icon: <Gear size={18} />, run: () => navigate('/settings') },
       {
         id: 'act-play', label: isPlaying ? t('player.pause') : t('player.play'),

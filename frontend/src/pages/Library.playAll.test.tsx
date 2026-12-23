@@ -1,9 +1,8 @@
 /**
  * @vitest-environment happy-dom
  *
- * 曲库页「播放全部」回归：页头写的是全库总数，点下去却只播已加载的前 100 首。
- * 期望：点击时把剩下的分页取完再播；取的过程中按钮忙碌、不会被连点重复触发；
- * 有一个上限（5000 首），免得几十万首的库把内存和请求都吃光。
+ * 曲库 · 歌曲页：整份列表一次取全，「播放全部」放的就是屏幕上这张列表。
+ * 早先页头写的是全库总数，点下去却只播已加载的前 100 首。
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -13,19 +12,21 @@ import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { Song } from '@/api/types'
 
-const { adapter, playAllInOrder } = vi.hoisted(() => ({
+const { adapter, playAllInOrder, playAllShuffled } = vi.hoisted(() => ({
   adapter: {
     getSongs: vi.fn(),
     getAlbums: vi.fn(),
     getArtists: vi.fn(),
   },
   playAllInOrder: vi.fn(),
+  playAllShuffled: vi.fn(),
 }))
 
 vi.mock('@/api', async importOriginal => ({
   ...(await importOriginal<typeof import('@/api')>()),
   getAdapter: vi.fn(() => adapter),
   adapterForSource: vi.fn(() => adapter),
+  getAdapterFor: vi.fn(() => adapter),
   hasAdapter: vi.fn(() => true),
   hasAdapterFor: vi.fn(() => true),
 }))
@@ -35,10 +36,7 @@ vi.mock('@/hooks/useSourceQueries', async importOriginal => ({
 }))
 // 列表本身与本测试无关（它是虚拟化的，happy-dom 里量不出高度）
 vi.mock('@/components/music/SongList', () => ({ SongList: () => null }))
-vi.mock('@/utils/playActions', () => ({
-  playAllInOrder,
-  shuffleWholeLibrary: vi.fn(),
-}))
+vi.mock('@/utils/playActions', () => ({ playAllInOrder, playAllShuffled }))
 
 import Library from './Library'
 import { useServerStore } from '@/store/serverStore'
@@ -82,8 +80,18 @@ async function flush(times = 8) {
   }
 }
 
-const playAllButton = () =>
-  [...document.querySelectorAll('button')].find(b => /播放全部|载入中|Play all|Loading/i.test(b.textContent ?? '')) as HTMLButtonElement | undefined
+const button = (label: RegExp) =>
+  [...document.querySelectorAll('button')].find(b => label.test(`${b.textContent} ${b.getAttribute('aria-label')}`)) as HTMLButtonElement | undefined
+const playAllButton = () => button(/播放全部|Play all/i)
+
+/** React 管着的输入框：要走原生 setter 才算真的打了字 */
+function type(text: string) {
+  const input = document.querySelector<HTMLInputElement>('input')!
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
 
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -102,92 +110,78 @@ afterEach(() => {
 })
 
 describe('曲库页：播放全部要播全库', () => {
-  it('250 首的库：点「播放全部」把后两页取完，播的是 250 首而不是前 100 首', async () => {
-    serveSongs(250)
+  it('1200 首的库：分三页取全，一页取完才取下一页，播的是全部 1200 首', async () => {
+    let running = 0
+    let most = 0
+    serveSongs(1200)
+    const real = adapter.getSongs.getMockImplementation()!
+    adapter.getSongs.mockImplementation(async (p: object) => {
+      most = Math.max(most, ++running)
+      await Promise.resolve()
+      running--
+      return real(p)
+    })
     mount()
     await flush()
-    expect(adapter.getSongs).toHaveBeenCalledTimes(1)
+
+    expect(adapter.getSongs.mock.calls.map(c => c[0].offset)).toEqual([0, 500, 1000])
+    expect(most, '同一时间只发一个请求：家里的服务器经不起并发').toBe(1)
 
     await act(async () => { playAllButton()!.click() })
-    await flush()
-
-    expect(playAllInOrder).toHaveBeenCalledTimes(1)
-    const [list, start] = playAllInOrder.mock.calls[0]
-    expect(list, '播的是全库').toHaveLength(250)
-    expect(list.at(-1).id).toBe('s249')
-    expect(start).toBe(0)
+    const [list] = playAllInOrder.mock.calls[0]
+    expect(list).toHaveLength(1200)
+    expect(new Set(list.map((s: Song) => s.id)).size).toBe(1200)
   })
 
-  it('已经全部加载（只有一页）：不多取，直接播', async () => {
+  it('筛过之后：只放筛出来的这些', async () => {
     serveSongs(60)
     mount()
     await flush()
-
-    await act(async () => { playAllButton()!.click() })
+    type('歌5')
     await flush()
 
-    expect(adapter.getSongs).toHaveBeenCalledTimes(1)
-    expect(playAllInOrder.mock.calls[0][0]).toHaveLength(60)
+    await act(async () => { playAllButton()!.click() })
+    const titles = playAllInOrder.mock.calls[0][0].map((s: Song) => s.title)
+    expect(titles).toHaveLength(11) // 歌5、歌50–歌59
+    expect(titles.every((x: string) => x.startsWith('歌5'))).toBe(true)
   })
 
-  it('取页过程中按钮忙碌且被禁用，连点不会重复起播、也不会重复取页', async () => {
-    serveSongs(250)
-    mount()
-    await flush()
-
-    // 让第二页悬着，模拟慢网
+  it('还没取完：不摆能点的「播放全部」，免得只放前一截', async () => {
+    serveSongs(1200)
+    const real = adapter.getSongs.getMockImplementation()!
     let release!: () => void
     const gate = new Promise<void>(r => { release = r })
-    const real = adapter.getSongs.getMockImplementation()!
     adapter.getSongs.mockImplementation(async (p: { offset?: number }) => {
-      if ((p.offset ?? 0) === 100) await gate
+      if (p.offset === 500) await gate
       return real(p)
     })
-
-    await act(async () => { playAllButton()!.click() })
-    await flush(2)
-    const busy = playAllButton()!
-    expect(busy.disabled, '取页中按钮禁用').toBe(true)
-    await act(async () => { busy.click(); busy.click() })
+    mount()
+    await flush()
+    expect(playAllButton()).toBeUndefined()
+    expect(document.body.textContent, '告诉人读到第几首了').toMatch(/500/)
 
     release()
     await flush()
-
-    expect(playAllInOrder).toHaveBeenCalledTimes(1)
-    expect(playAllInOrder.mock.calls[0][0]).toHaveLength(250)
-    // 第 2、3 页各取一次，连点没有多发
-    expect(adapter.getSongs.mock.calls.filter(c => c[0].offset === 100)).toHaveLength(1)
-    expect(playAllButton()!.disabled, '播完后恢复').toBe(false)
+    expect(playAllButton()!.disabled).toBe(false)
   })
 
-  it('超大库（不报总数、永远有下一页）：封顶 5000 首', async () => {
-    serveSongs(undefined, false)
-    mount()
-    await flush()
-
-    await act(async () => { playAllButton()!.click() })
-    await flush(80)
-
-    expect(playAllInOrder).toHaveBeenCalledTimes(1)
-    expect(playAllInOrder.mock.calls[0][0]).toHaveLength(5000)
-    // 100 一页：首屏 1 次 + 补 49 页，到顶就停，没有无止境地翻
-    expect(adapter.getSongs.mock.calls.length).toBeLessThanOrEqual(51)
-  })
-
-  it('中途某页取失败：用已取到的那部分开播，不是什么都不放', async () => {
-    serveSongs(250)
-    mount()
-    await flush()
+  it('中途某页取失败：说出错、给重试，重试成功后是完整的一份', async () => {
+    serveSongs(1200)
     const real = adapter.getSongs.getMockImplementation()!
     adapter.getSongs.mockImplementation(async (p: { offset?: number }) => {
-      if ((p.offset ?? 0) === 200) throw new Error('boom')
+      if (p.offset === 1000) throw new Error('boom')
       return real(p)
     })
-
-    await act(async () => { playAllButton()!.click() })
+    mount()
     await flush()
+    const retry = button(/重试|Retry/i)
+    expect(retry, '有重试按钮').toBeTruthy()
+    expect(playAllButton()).toBeUndefined()
 
-    expect(playAllInOrder).toHaveBeenCalledTimes(1)
-    expect(playAllInOrder.mock.calls[0][0]).toHaveLength(200)
+    adapter.getSongs.mockImplementation(real)
+    await act(async () => { retry!.click() })
+    await flush()
+    await act(async () => { playAllButton()!.click() })
+    expect(playAllInOrder.mock.calls[0][0]).toHaveLength(1200)
   })
 })

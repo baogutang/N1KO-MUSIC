@@ -1,9 +1,10 @@
 /**
  * 沉浸样式的底色：封面颜色的延续。
  *
- * 封面上、中、下三段的平均色（services/artLight 的 bands）连成一条竖向渐变，保留真实的明暗——
- * 不再像舞台的暗场那样只取色相、把亮度锁死。底色跟着封面，文字就不能永远是白的：
- * 底色浅的时候换成深色字，按文字所在的那一段分别判断（歌名与歌词看上半段，底下那排控制看下段）。
+ * 封面上、中、下三段的平均色（services/artLight 的 bands）连成一条竖向渐变，色相跟着封面。
+ * 明暗不照搬：照搬的话半明半暗的封面会铺出一片中灰，黑字白字压上去都只有 3:1，没唱到的歌词就看不清了。
+ * 所以整张封面只归到两头之一——大多数压成深底配浅色字，通体都很浅的铺成浅底配深色字——
+ * 三段之间保留相对的深浅，仍然看得出是从封面里长出来的。
  *
  * 这里只算数，不碰 DOM：StageField 拿去喂着色器，FullscreenPlayer 拿去定文字深浅和压色的颜色。
  */
@@ -17,27 +18,19 @@ type Rgb = [number, number, number]
 export interface CoverField {
   /** 上 / 中 / 下三段底色，sRGB（已加伽马）0–1 */
   bases: [Rgb, Rgb, Rgb]
-  /** 歌名、歌词那一带的文字 */
+  /** 压在上面的文字用哪一种 */
   ink: StageInk
-  /** 底下进度与控制那一带的文字 */
-  footInk: StageInk
 }
 
-/** 亮度略压一点、饱和略提一点：平均色天然发灰发亮，这样更接近封面给人的印象 */
-const L_SCALE = 0.92
-const C_SCALE = 1.1
-const C_CAP = 0.12
-const L_MIN = 0.2
-const L_MAX = 0.8
-
-/**
- * 深色字 / 浅色字的分界。墨（L 0.21）与白（L 0.97）压在同一块底色上，对比度在 L≈0.585 处相等：
- * 再亮深色字更清楚，再暗白字更清楚。
- * 歌名贴着顶、歌词的当前行在三分之一处，所以上半带按「上段六成、中段四成」算，分界放低一点点（0.57）：
- * 上段明显是浅色的封面，歌名先保住。
- */
-const INK_SPLIT = 0.585
-const INK_SPLIT_HEAD = 0.57
+/** 三段都不暗、平均很亮，才算浅色封面：只有一截亮的，铺成浅底会把它最好看的暗部洗掉 */
+const PALE_DARKEST = 0.62
+const PALE_AVERAGE = 0.7
+/** 浅底：够亮，但封顶，免得一整屏纯白刺眼 */
+const PALE_L = [0.84, 0.88] as const
+const PALE_C = 0.09
+/** 深底：压暗到这条线以下，浅色字哪怕淡到六成多也有 4.5:1 */
+const DEEP_L_MAX = 0.35
+const DEEP_C = 0.1
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 
@@ -61,14 +54,19 @@ export function coverField(palette: ArtPalette, placement: ArtPlacement): CoverF
   const bands = palette.bands
   if (!bands) return null
   const rightWeight = placement === 'side' ? 2 / 3 : 1 / 2
-  const tuned = ([0, 1, 2] as const).map(i => {
-    const sw = mix((bands.left as ArtBandTriple)[i], (bands.right as ArtBandTriple)[i], rightWeight)
-    return { l: clamp(sw.l * L_SCALE, L_MIN, L_MAX), c: Math.min(sw.c * C_SCALE, C_CAP), h: sw.h }
-  })
+  const swatches = ([0, 1, 2] as const).map(i =>
+    mix((bands.left as ArtBandTriple)[i], (bands.right as ArtBandTriple)[i], rightWeight))
+  const ls = swatches.map(sw => sw.l)
+  // 三段一起按比例压下来，不各自封顶：都顶到同一条线上，就看不出封面哪头亮哪头暗了
+  const deep = ls.map(l => l * 0.62 + 0.06)
+  const press = Math.min(1, DEEP_L_MAX / Math.max(...deep))
+  const pale = Math.min(...ls) > PALE_DARKEST && ls.reduce((sum, l) => sum + l, 0) / 3 > PALE_AVERAGE
   return {
-    bases: tuned.map(sw => oklchToRgb(sw.l, sw.c, sw.h)) as [Rgb, Rgb, Rgb],
-    ink: tuned[0].l * 0.6 + tuned[1].l * 0.4 >= INK_SPLIT_HEAD ? 'dark' : 'light',
-    footInk: tuned[2].l >= INK_SPLIT ? 'dark' : 'light',
+    bases: swatches.map((sw, i) => (pale
+      ? oklchToRgb(clamp(sw.l, ...PALE_L), Math.min(sw.c, PALE_C), sw.h)
+      : oklchToRgb(deep[i] * press, Math.min(sw.c, DEEP_C), sw.h)
+    )) as [Rgb, Rgb, Rgb],
+    ink: pale ? 'dark' : 'light',
   }
 }
 

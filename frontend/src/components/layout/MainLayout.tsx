@@ -90,6 +90,8 @@ export default function MainLayout() {
   const panelVisible = shellPanel && !tv
   const { sheetOpen, closeSheet } = useShellShortcuts(panelVisible)
   const location = useLocation()
+  // 曲库四页之间切换不淡入：页头是同一个，跟着闪一下像是换了地方
+  const routeKey = /^\/(library|artists|albums|playlists)$/.test(location.pathname) ? 'library' : location.pathname
 
   const shellRef = useRef<HTMLDivElement>(null)
   const mainRef = useRef<HTMLElement>(null)
@@ -195,7 +197,7 @@ export default function MainLayout() {
               } : undefined}
             >
               {/* 换页：新页面淡入（只动透明度——位移会打乱详情页「封面从卡片飞过来」的落点测量） */}
-              <div key={location.pathname} className="animate-route-in motion-reduce:animate-none">
+              <div key={routeKey} className="animate-route-in motion-reduce:animate-none">
                 <Outlet />
               </div>
             </div>

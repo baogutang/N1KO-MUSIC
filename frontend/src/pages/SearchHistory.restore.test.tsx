@@ -1,7 +1,7 @@
 /**
  * @vitest-environment happy-dom
  *
- * 复核 F4 回归：搜索页与历史页「返回保住翻页深度」。
+ * 复核 F4 回归：搜索页与“我的听歌”页「返回保住翻页深度」。
  * 用户路径：搜索翻到第 3 页 / 历史点两次加载更多 → 点进别的页面 →
  * 浏览器返回 → 看到的仍是离开时的全部结果，不是被冲回第一页。
  */
@@ -37,14 +37,14 @@ vi.mock('@/api', () => ({
   adapterForSource: vi.fn(), setPrimary: vi.fn(), listAdapters: vi.fn(() => []),
 }))
 
-vi.mock('@/services/listeningHistory', () => ({
+vi.mock('@/services/listeningHistory', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/services/listeningHistory')>()),
   readListeningEvents,
   clearListeningEvents: vi.fn(),
-  HISTORY_UPDATED_EVENT: 'n1ko-history-updated',
 }))
 
 import SearchPage from './Search'
-import HistoryPage from './History'
+import ListeningPage from './Listening'
 import { useServerStore } from '@/store/serverStore'
 import { usePlayerStore } from '@/store/playerStore'
 import type { Song } from '@/api/types'
@@ -66,7 +66,7 @@ function App({ start }: { start: string }) {
       <Nav />
       <Routes>
         <Route path="/search" element={<SearchPage />} />
-        <Route path="/history" element={<HistoryPage />} />
+        <Route path="/listening" element={<ListeningPage />} />
         <Route path="/other" element={<div>other page</div>} />
       </Routes>
     </MemoryRouter>
@@ -166,9 +166,9 @@ describe('搜索页返回恢复（F4）', () => {
     await flush()
 
     // 第 1 页：NAS 20 + 网易云 20 = 40
-    clickButtonByText(/加载更早|Load earlier|加载更多|Load more/i)
+    clickButtonByText(/更早的记录|Earlier plays|加载更多|Load more/i)
     await flush()
-    clickButtonByText(/加载更早|Load earlier|加载更多|Load more/i)
+    clickButtonByText(/更早的记录|Earlier plays|加载更多|Load more/i)
     await flush()
     // 第 3 页：NAS 不再给，网易云累计 60 → 共 80
     expect(document.body.textContent).toMatch(/80/)
@@ -180,14 +180,14 @@ describe('搜索页返回恢复（F4）', () => {
     // 返回后仍是 80 首（旧代码：重置 effect 当帧把 page 冲回 1）
     expect(document.body.textContent, '返回后仍显示全部 80 首').toMatch(/80/)
     // 还能继续翻
-    clickButtonByText(/加载更早|Load earlier|加载更多|Load more/i)
+    clickButtonByText(/更早的记录|Earlier plays|加载更多|Load more/i)
     await flush()
     expect(document.body.textContent).toMatch(/100/)
   })
 })
 
-describe('历史页返回恢复（F4）', () => {
-  it('点三次加载更多后离开再返回：visibleCount 不被冲回 150', { timeout: 30_000 }, async () => {
+describe('“我的听歌”页返回恢复（F4）', () => {
+  it('一路加载到底后离开再返回：不被冲回开头那几条', { timeout: 30_000 }, async () => {
     readListeningEvents.mockReturnValue(
       Array.from({ length: 500 }, (_, i) => ({
         version: 2 as const,
@@ -202,23 +202,25 @@ describe('历史页返回恢复（F4）', () => {
       }))
     )
 
-    mountApp('/history')
+    mountApp('/listening')
     await flush()
-    clickButtonByText(/加载更早|Load earlier|加载更多|Load more/i)
+    clickButtonByText(/更早的记录|Earlier plays|加载更多|Load more/i)
     await flush(2)
-    clickButtonByText(/加载更早|Load earlier|加载更多|Load more/i)
+    clickButtonByText(/更早的记录|Earlier plays|加载更多|Load more/i)
     await flush(2)
-    clickButtonByText(/加载更早|Load earlier|加载更多|Load more/i)
+    clickButtonByText(/更早的记录|Earlier plays|加载更多|Load more/i)
     await flush(2)
-    // 600 ≥ 500：全部可见，加载更多消失
-    expect([...document.querySelectorAll('button')].find(b => /加载更早|Load earlier|加载更多|Load more/i.test(b.textContent ?? ''))).toBeFalsy()
+    clickButtonByText(/更早的记录|Earlier plays/i)
+    await flush(2)
+    // 先 12，再 150 / 300 / 450 / 600 ≥ 500：全部可见，加载更多消失
+    expect([...document.querySelectorAll('button')].find(b => /更早的记录|Earlier plays|加载更多|Load more/i.test(b.textContent ?? ''))).toBeFalsy()
 
     await clickAwayAndBack()
     await flush()
 
     expect(
-      [...document.querySelectorAll('button')].find(b => /加载更早|Load earlier|加载更多|Load more/i.test(b.textContent ?? '')),
-      '返回后 500 条仍全部可见（旧代码被冲回 150）'
+      [...document.querySelectorAll('button')].find(b => /更早的记录|Earlier plays|加载更多|Load more/i.test(b.textContent ?? '')),
+      '返回后 500 条仍全部可见（旧代码被冲回第一页）'
     ).toBeFalsy()
   })
 })

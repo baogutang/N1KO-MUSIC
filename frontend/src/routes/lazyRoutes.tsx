@@ -15,9 +15,7 @@ const loaders = {
   playlists: () => import('../pages/Playlists'),
   playlistDetail: () => import('../pages/PlaylistDetail'),
   favorites: () => import('../pages/Favorites'),
-  history: () => import('../pages/History'),
-  stats: () => import('../pages/Stats'),
-  issue: () => import('../pages/Issue'),
+  listening: () => import('../pages/Listening'),
   openLink: () => import('../pages/OpenLink'),
   settings: () => import('../pages/Settings'),
   recommendations: () => import('../pages/Recommendations'),
@@ -39,9 +37,7 @@ export const ArtistDetailPage = lazy(loaders.artistDetail)
 export const PlaylistsPage = lazy(loaders.playlists)
 export const PlaylistDetailPage = lazy(loaders.playlistDetail)
 export const FavoritesPage = lazy(loaders.favorites)
-export const HistoryPage = lazy(loaders.history)
-export const StatsPage = lazy(loaders.stats)
-export const IssuePage = lazy(loaders.issue)
+export const ListeningPage = lazy(loaders.listening)
 export const OpenLinkPage = lazy(loaders.openLink)
 export const SettingsPage = lazy(loaders.settings)
 export const RecommendationsPage = lazy(loaders.recommendations)
@@ -65,7 +61,6 @@ const routeMatchers: Array<{ test: (path: string) => boolean; key: string; loade
   { test: p => p === '/', key: 'route:home', loader: loaders.home },
   { test: p => p === '/search', key: 'route:search', loader: loaders.search },
   { test: p => p === '/library', key: 'route:library', loader: loaders.library },
-  { test: p => p === '/issue', key: 'route:issue', loader: loaders.issue },
   { test: p => p === '/recommendations', key: 'route:recommendations', loader: loaders.recommendations },
   { test: p => p === '/albums', key: 'route:albums', loader: loaders.albums },
   { test: p => /^\/albums\/[^/]+$/.test(p), key: 'route:album-detail', loader: loaders.albumDetail },
@@ -74,8 +69,7 @@ const routeMatchers: Array<{ test: (path: string) => boolean; key: string; loade
   { test: p => p === '/playlists', key: 'route:playlists', loader: loaders.playlists },
   { test: p => /^\/playlists\/[^/]+$/.test(p), key: 'route:playlist-detail', loader: loaders.playlistDetail },
   { test: p => p === '/favorites', key: 'route:favorites', loader: loaders.favorites },
-  { test: p => p === '/history', key: 'route:history', loader: loaders.history },
-  { test: p => p === '/stats', key: 'route:stats', loader: loaders.stats },
+  { test: p => p === '/listening', key: 'route:listening', loader: loaders.listening },
   { test: p => p === '/settings', key: 'route:settings', loader: loaders.settings },
   { test: p => /^\/songs\/[^/]+$/.test(p), key: 'route:song-detail', loader: loaders.songDetail },
   { test: p => p === '/toplists', key: 'route:toplists', loader: loaders.topLists },
@@ -92,8 +86,8 @@ export function prefetchRoute(path: string) {
 export function prefetchCommonAuthenticatedRoutes() {
   prefetchRoute('/search')
   prefetchRoute('/library')
-  prefetchRoute('/albums')
-  prefetchRoute('/playlists')
+  prefetchRoute('/favorites')
+  prefetchRoute('/listening')
 }
 
 export function prefetchFullscreenPlayer() {

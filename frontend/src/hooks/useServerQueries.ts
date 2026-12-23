@@ -17,7 +17,6 @@ import { buildRemoteCoverUrl, buildRemoteLyricsUrl, mayReceivePath } from '@/ser
 import {
   useQuery,
   useMutation,
-  useInfiniteQuery,
   useQueryClient,
   keepPreviousData,
   type QueryClient,
@@ -41,7 +40,7 @@ import { t } from '@/i18n'
  * 所有服务器数据的缓存键均以当前激活服务器 id 作为前缀，
  * 避免切换服务器后命中上一个服务器的缓存（不同服务器的同名键/同 id 会互相污染）。
  */
-const serverKey = () => {
+export const serverKey = () => {
   const id = useServerStore.getState().activeServerId ?? 'no-server'
   // 库范围参与缓存键：切库等于换一整套缓存，不会串到另一个库的内容
   const scope = useLibraryScopeStore.getState().getScope(useServerStore.getState().activeServerId)
@@ -49,7 +48,7 @@ const serverKey = () => {
 }
 
 /** 当前选定的音乐库，未选时为 undefined（表示全部库） */
-const currentFolderId = () =>
+export const currentFolderId = () =>
   useLibraryScopeStore.getState().getScope(useServerStore.getState().activeServerId)
 
 /**
@@ -135,23 +134,6 @@ function bindCustomCoverRevokeOnQueryRemoved(queryClient: QueryClient) {
 // ===================================================
 
 /** 获取随机歌曲（首页推荐使用）*/
-/** 无限滚动加载歌曲（音乐库）；options.enabled 为 false 时一条都不发 */
-export function useSongsInfinite(size = 100, options: { enabled?: boolean } = {}) {
-  return useInfiniteQuery({
-    queryKey: [serverKey(), 'songs', 'infinite', size] as const,
-    queryFn: ({ pageParam = 0, signal }) =>
-      getAdapter().getSongs({ size, offset: pageParam as number, musicFolderId: currentFolderId(), signal }),
-    enabled: queryEnabled(options.enabled, hasAdapter()),
-    initialPageParam: 0,
-    getNextPageParam: (lastPage, allPages) => {
-      const loaded = allPages.reduce((sum, p) => sum + p.items.length, 0)
-      if (lastPage.items.length < size) return undefined
-      if (lastPage.total != null && loaded >= lastPage.total) return undefined
-      return loaded
-    },
-  })
-}
-
 /** 获取单首歌曲详情 */
 export function useSongDetail(songId: string, initialData?: Song) {
   return useQuery({
@@ -491,31 +473,6 @@ export function useCustomCoverUrl(params: CustomCoverParams | null) {
 // 专辑相关 Hooks
 // ===================================================
 
-/** 无限滚动加载专辑（serverId 指定时按该源浏览——浏览页源切换用） */
-export function useAlbumsInfinite(
-  size = 50,
-  type = 'newest',
-  serverId?: string,
-  options: { enabled?: boolean } = {}
-) {
-  return useInfiniteQuery({
-    // key 必须含 size：同一 type 不同 size 的两个书架否则会串缓存
-    queryKey: [serverId ?? serverKey(), 'albums', 'infinite', type, size],
-    // 适配器在 queryFn 里解析：插件源 rehydrate 时 activeServerId 先于沙箱就绪，
-    // 渲染体里同步 getAdapter() 会把「还没连上」炸成整页错误
-    queryFn: ({ pageParam = 0, signal }) =>
-      adapterForSource(serverId)
-        .getAlbums({ size, offset: pageParam as number, type, musicFolderId: serverId ? undefined : currentFolderId(), signal }),
-    enabled: queryEnabled(options.enabled, serverId ? hasAdapterFor(serverId) : hasAdapter()),
-    initialPageParam: 0,
-    getNextPageParam: (lastPage, allPages) => {
-      const loaded = allPages.reduce((sum, p) => sum + p.items.length, 0)
-      if (lastPage.items.length < size) return undefined
-      return loaded
-    },
-  })
-}
-
 /**
  * 服务端已经算好的专辑书架。
  * getAlbumList2 有十种 type，此前只用了 newest 与 alphabeticalByName 两种。
@@ -578,13 +535,17 @@ export function useSetRating() {
 
 /** 获取专辑详情（serverId 指定时按该源解析——跨源 ?src= 导航用） */
 export function useAlbumDetail(albumId: string, serverId?: string) {
-  return useQuery({
+  return useQuery(albumDetailQuery(albumId, serverId))
+}
+
+export function albumDetailQuery(albumId: string, serverId?: string) {
+  return {
     queryKey: [serverId ?? serverKey(), 'albums', albumId] as const,
-    queryFn: ({ signal }) =>
+    queryFn: ({ signal }: { signal: AbortSignal }) =>
       adapterForSource(serverId).getAlbumDetail(albumId, signal),
     enabled: !!albumId && (serverId ? hasAdapterFor(serverId) : hasAdapter()),
     staleTime: 10 * 60 * 1000,
-  })
+  }
 }
 
 /** 获取最近专辑（首页推荐）*/

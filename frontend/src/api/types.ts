@@ -98,6 +98,8 @@ export interface Song {
   playCount?: number
   /** 是否收藏 */
   starred?: boolean
+  /** 加进音乐服务器的时间 */
+  addedAt?: number
   /**
    * 服务器 ID（来源标识）。多源聚合下跨源唯一性全靠它，
    * 必填：mapper 漏填时 tsc 直接报错（审计 高-4/高-5/中-14 的教训）。
@@ -183,6 +185,8 @@ export interface Album {
   genre?: string
   starred?: boolean
   playCount?: number
+  /** 加进音乐服务器的时间 */
+  addedAt?: number
   serverId: string
 }
 
@@ -489,7 +493,7 @@ export interface MusicServerAdapter {
    * Subsonic savePlayQueue / getPlayQueue（API 1.12.0 起），不需要自建后端。
    */
   savePlayQueue?(songIds: string[], currentId: string, positionMs: number): Promise<void>
-  getPlayQueue?(): Promise<{ songs: Song[]; currentId?: string; positionMs: number; changedBy?: string } | null>
+  getPlayQueue?(): Promise<{ songs: Song[]; currentId?: string; positionMs: number; changedBy?: string; changedAt?: number } | null>
 
   /**
    * 问服务器这首歌的文件还在不在（只取头两个字节）。

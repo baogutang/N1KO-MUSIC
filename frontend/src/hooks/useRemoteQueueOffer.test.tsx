@@ -27,6 +27,7 @@ vi.mock('@/api', () => ({
 import { useRemoteQueueOffer } from './useQueueSync'
 import { usePlayerStore } from '@/store/playerStore'
 import { useServerStore } from '@/store/serverStore'
+import { saveResumePoint } from '@/services/resumePoint'
 import type { Song } from '@/api/types'
 
 const song = (id: string): Song => ({ id, title: `歌${id}`, artist: 'A', album: 'AL', duration: 300, serverId: 'nas' })
@@ -49,6 +50,7 @@ afterEach(() => {
   root = null
   offer = null
   document.body.innerHTML = ''
+  localStorage.clear()
   vi.useRealTimers()
   vi.clearAllMocks()
 })
@@ -107,6 +109,29 @@ describe('从别处继续：什么时候不该提', () => {
     checkSongFile.mockResolvedValueOnce('missing')
     await mount()
     expect(checkSongFile).toHaveBeenCalledWith('r1')
+    expect(offer?.offer).toBeNull()
+  })
+  it('这台设备后来又听过别的：不拿更早的那份来打断', async () => {
+    usePlayerStore.setState({ currentSong: song('x'), queue: [song('x')], queueIndex: 0 } as never)
+    saveResumePoint(song('x'), 90, 2_000)
+    getPlayQueue.mockResolvedValue({ songs: [song('r1')], currentId: 'r1', positionMs: 200_000, changedAt: 1_000 })
+    await mount()
+    expect(offer?.offer).toBeNull()
+  })
+
+  it('反过来，别处是后来才停下的：照提', async () => {
+    usePlayerStore.setState({ currentSong: song('x'), queue: [song('x')], queueIndex: 0 } as never)
+    saveResumePoint(song('x'), 90, 1_000)
+    getPlayQueue.mockResolvedValue({ songs: [song('r1')], currentId: 'r1', positionMs: 200_000, changedAt: 2_000 })
+    await mount()
+    expect(offer?.offer?.currentId).toBe('r1')
+  })
+
+  it('就是同一首、停在差不多的地方：不提', async () => {
+    usePlayerStore.setState({ currentSong: song('r1'), queue: [song('r1')], queueIndex: 0, currentTime: 0 } as never)
+    saveResumePoint(song('r1'), 195, 1_000)
+    getPlayQueue.mockResolvedValue({ songs: [song('r1')], currentId: 'r1', positionMs: 200_000, changedAt: 2_000 })
+    await mount()
     expect(offer?.offer).toBeNull()
   })
 })

@@ -9,7 +9,8 @@
 import { log } from '@/lib/log'
 import { usePlayerStore } from '@/store/playerStore'
 import { getAdapter, hasAdapter } from '@/api'
-import type { Song } from '@/api/types'
+import type { Album, Song } from '@/api/types'
+import { copiesOf, joinSongs } from '@/services/libraryIndex'
 
 /** 顺序播放列表 */
 export function playAllInOrder(songs: Song[], startIndex = 0) {
@@ -83,16 +84,27 @@ export async function shuffleWholeLibrary(fallback?: Song[]): Promise<boolean> {
 export async function playAlbum(album: { id: string; serverId: string }): Promise<void> {
   const { queryClient } = await import('@/lib/queryClient')
   const { getAdapterFor } = await import('@/api')
+  const { queryKeyBelongsToServer } = await import('@/hooks/useServerQueries')
   try {
-    const cacheKey = [album.serverId, 'albums', album.id] as const
-    const cached = queryClient.getQueryData<{ songs?: unknown[] }>(cacheKey)
-    if (cached?.songs?.length) {
-      playListFrom(cached.songs as Song[])
-      return
+    const load = async (id: string): Promise<Song[]> => {
+      const cacheKey = [album.serverId, 'albums', id] as const
+      const cached = queryClient.getQueryData<{ songs?: Song[] }>(cacheKey)
+      if (cached?.songs?.length) return cached.songs
+      const detail = await getAdapterFor(album.serverId).getAlbumDetail(id)
+      queryClient.setQueryData(cacheKey, detail)
+      return detail.songs
     }
-    const detail = await getAdapterFor(album.serverId).getAlbumDetail(album.id)
-    queryClient.setQueryData(cacheKey, detail)
-    if (detail.songs.length) playListFrom(detail.songs)
+    // 服务器把一张唱片拆成了几条时，几条一起放（专辑页里看到的就是合起来的那张）
+    const [, albums] = queryClient.getQueriesData<Album[]>({
+      predicate: q => q.queryKey[1] === 'albums' && q.queryKey[2] === 'all'
+        && queryKeyBelongsToServer(q.queryKey[0], album.serverId),
+    }).find(([, data]) => data) ?? []
+    const others = copiesOf(albums, album.id).filter(c => c.id !== album.id)
+    const songs = await load(album.id)
+    // 其余几条取不到不耽误放已经有的
+    const more = await Promise.all(others.map(c => load(c.id).catch(() => [])))
+    const all = more.length ? joinSongs([songs, ...more]) : songs
+    if (all.length) playListFrom(all)
   } catch (err) {
     log.error('PlayActions', 'Failed to play album:', err)
   }

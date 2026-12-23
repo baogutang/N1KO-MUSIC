@@ -55,6 +55,7 @@
   --danger: 53% 0.2 18;
   --ok: 52% 0.13 150;
   --warn: 74% 0.14 72;
+  --warn-ink: 50% 0.12 60;        /* 警示文字：5.4:1 */
 
   /* ----- 房间的光：services/artLight 按当前封面改写 --art-*；默认是「场灯」青柠 ----- */
   --art-h: 127;
@@ -240,6 +241,7 @@
   --danger: 70% 0.17 18;
   --ok: 74% 0.13 150;
   --warn: 80% 0.13 78;
+  --warn-ink: 80% 0.12 72;
   --wash-l: 30%;
   --wash-cap: 0.1;
   --wash-l2: 25%;
@@ -563,14 +565,14 @@ a {
 
   /* 歌词上下渐隐：遮罩只看透明度 */
   .lyric-fade {
-    -webkit-mask-image: linear-gradient(180deg, transparent, oklch(var(--ink)) 18%, oklch(var(--ink)) 82%, transparent);
-    mask-image: linear-gradient(180deg, transparent, oklch(var(--ink)) 18%, oklch(var(--ink)) 82%, transparent);
+    -webkit-mask-image: linear-gradient(180deg, transparent, oklch(var(--ink)) 12%, oklch(var(--ink)) 88%, transparent);
+    mask-image: linear-gradient(180deg, transparent, oklch(var(--ink)) 12%, oklch(var(--ink)) 88%, transparent);
   }
 
-  /* 全屏歌词：顶上只渐隐一小段（第一句要读得到），底下渐隐得长一些 */
+  /* 全屏歌词：上下都只渐隐一小段——够看出还能往下滚，又不把还没唱到的几句藏起来 */
   .lyric-fade-top {
-    -webkit-mask-image: linear-gradient(180deg, transparent, oklch(var(--ink)) 6%, oklch(var(--ink)) 74%, transparent);
-    mask-image: linear-gradient(180deg, transparent, oklch(var(--ink)) 6%, oklch(var(--ink)) 74%, transparent);
+    -webkit-mask-image: linear-gradient(180deg, transparent, oklch(var(--ink)) 6%, oklch(var(--ink)) 90%, transparent);
+    mask-image: linear-gradient(180deg, transparent, oklch(var(--ink)) 6%, oklch(var(--ink)) 90%, transparent);
   }
 
   /* 工具栏的滚动边缘：内容滚到底下时才铺上玻璃 */
@@ -961,6 +963,7 @@ body {
   --leaf-deep: var(--lime-deep);
   --on-solid: 18% 0.02 var(--art-h);
   --danger: 72% 0.16 18;
+  --warn-ink: 82% 0.12 72;
   --shade: 6% 0.02 var(--art-h);
   --glass-alpha: 0.46;
   --ring-hair: inset 0 0 0 0.5px oklch(var(--ink) / 0.14);
@@ -1072,7 +1075,7 @@ body {
    引用型 token 在声明它的那个元素上就解析掉了，只改 --ink 的话 --foreground 之类拿到的还是旧值。
    stage-ink-dark：底色浅，换深色字。叶绿（写字用的强调色）跟着压深；青柠的实底（播放键、进度）不变，
    所以 --accent / --primary 不在这里重写。
-   stage-ink-light：回到浅色字——垫着暗底的顶栏圆钮，或者封面上浅下深时底下那排控制 */
+   stage-ink-light：回到浅色字——垫着暗底的顶栏圆钮 */
 .stage-ink-dark {
   --ink: 19% 0.02 var(--art-h);
   --ink-2: 27% 0.022 var(--art-h);
@@ -1116,10 +1119,10 @@ body {
   white-space: pre;
 }
 
-/* 唱到这一行：没唱到的字退到一半，和下一行差不多亮；进来时过渡，离开时不过渡
+/* 唱到这一行：没唱到的字退一档，和下一行差不多亮（仍然读得清，见 components/player/lyricTone.ts）；进来时过渡，离开时不过渡
    （离开那一刻整行都唱完了，底下这层直接回到全亮，和刚摘掉的亮层接得上） */
 .lyric-line.is-wiping .lyric-w {
-  color: oklch(var(--ink) / 0.5);
+  color: oklch(var(--ink) / 0.7);
   transition: color var(--dur-5) var(--ease-smooth);
 }
 

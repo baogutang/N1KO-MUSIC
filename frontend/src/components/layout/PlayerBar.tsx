@@ -534,12 +534,15 @@ export function PlayerBar({ wc }: { wc: WindowClass }) {
     )
   }
 
-  /* ===== 宽：完整 ===== */
+  /* ===== 宽：完整 =====
+     按这一条自己的宽度排：iPad 竖过来时窗口还算「宽」，但侧栏占掉一截，这里只剩七百多。
+     那时先收掉音量和全屏键（音量有实体键，点封面就是全屏），把地方留给歌名 */
   return (
+    <div className="[container-type:inline-size]">
     <div
       ref={barRef}
       data-np-bar=""
-      className="glass pointer-events-auto grid h-[86px] grid-cols-[minmax(0,1.2fr)_minmax(300px,460px)_minmax(0,1fr)] items-center gap-5 rounded-[26px] px-3"
+      className="glass pointer-events-auto grid h-[86px] grid-cols-[minmax(0,1fr)_minmax(0,300px)_auto] items-center gap-4 rounded-[26px] px-3 [@container(min-width:880px)]:grid-cols-[minmax(0,1.2fr)_minmax(300px,460px)_minmax(0,1fr)] [@container(min-width:880px)]:gap-5"
     >
       <div className="flex min-w-0 items-center gap-3">
         <button onClick={toggleFullscreen} className="press-pop flex-none" aria-label={t('player.openNowPlaying')}>
@@ -603,7 +606,7 @@ export function PlayerBar({ wc }: { wc: WindowClass }) {
           </TooltipTrigger>
           <TooltipContent>{t('player.queue')}</TooltipContent>
         </Tooltip>
-        <div className="mx-1 flex w-28 items-center gap-1">
+        <div className="mx-1 hidden w-28 items-center gap-1 [@container(min-width:880px)]:flex">
           <button onClick={toggleMute} className={iconBtn} aria-label={t('player.mute')} aria-pressed={muted}>
             <VolumeIcon size={17} />
           </button>
@@ -619,13 +622,14 @@ export function PlayerBar({ wc }: { wc: WindowClass }) {
         </div>
         <Tooltip>
           <TooltipTrigger asChild>
-            <button onClick={toggleFullscreen} className={iconBtn} aria-label={t('player.fullscreen')}>
+            <button onClick={toggleFullscreen} className={cn(iconBtn, 'hidden [@container(min-width:880px)]:grid')} aria-label={t('player.fullscreen')}>
               <ArrowsOutSimple size={17} />
             </button>
           </TooltipTrigger>
           <TooltipContent>{t('player.fullscreen')}</TooltipContent>
         </Tooltip>
       </div>
+    </div>
     </div>
   )
 }

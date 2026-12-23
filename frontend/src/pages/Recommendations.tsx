@@ -1,7 +1,7 @@
 /**
  * 为你推荐页 —— 首页「今天听什么」的展开版（DESIGN v2 §3）
  *
- * 首页那条 MergedDailyRail 只摆 20 首，右上角「查看全部」指到这里；
+ * 首页那一块只摆 12 首，标题右边的「查看全部」指到这里；
  * 这一页就该是**同一条**，只是更长、可换一批、可按来源筛。
  *
  * 因此它必须和首页走同一套数据：各插件音源自己的每日推荐
@@ -15,7 +15,6 @@
  */
 
 import { useMemo, useState } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
 import { motion } from 'motion/react'
 import { ArrowsClockwise, Play, Shuffle } from '@phosphor-icons/react'
 import { CoverStack, SongCover } from '@/components/music/AlbumShelf'
@@ -39,10 +38,9 @@ const MAX_SONGS = 60
 
 export default function RecommendationsPage() {
   const { t } = useT()
-  const queryClient = useQueryClient()
   const sources = useConnectedSources()
   const retry = useRetrySourceGroup()
-  const { grouped, refresh, isFetching, failed, loading, auth } = useMergedRecommendations(MAX_SONGS)
+  const { grouped, newBatch, isFetching, failed, loading, auth } = useMergedRecommendations(MAX_SONGS)
 
   /** 来源筛选；null = 全部。选中的源断开后自动回到「全部」 */
   const [pickedSource, setPickedSource] = useState<string | null>(null)
@@ -56,14 +54,6 @@ export default function RecommendationsPage() {
     ),
     [grouped, source]
   )
-
-  function handleNewBatch() {
-    // 本地画像有「批次」概念，推进一格就能换一批
-    refresh()
-    // 插件源的每日推荐没有批次，只能请它重取（网易云的日推每天固定，
-    // QQ 的雷达每次都不同——两种都由源自己决定，我们只负责不吃缓存）
-    void queryClient.invalidateQueries({ predicate: q => q.queryKey[1] === 'recommend-songs' })
-  }
 
   const totalDuration = songs.reduce((sum, song) => sum + song.duration, 0)
 
@@ -126,7 +116,7 @@ export default function RecommendationsPage() {
                   </Button>
                 </>
               )}
-              <Button variant="secondary" onClick={handleNewBatch} disabled={isFetching}>
+              <Button variant="secondary" onClick={newBatch} disabled={isFetching}>
                 <ArrowsClockwise size={17} weight="bold" className={isFetching ? 'animate-spin motion-reduce:animate-none' : undefined} />
                 {t('action.newBatch')}
               </Button>

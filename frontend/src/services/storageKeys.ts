@@ -16,10 +16,14 @@ export const STORAGE_KEYS = {
   syncStore: 'msp-sync-store',
   recommendationCursor: 'msp-recommendation-cursor',
   libraryScope: 'msp-library-scope',
+  /** 曲库页选的排法 */
+  libraryView: 'msp-library-view',
   scrobbleStore: 'msp-scrobble-store',
   tasteStore: 'msp-taste-store',
   /** 已知文件不在服务器上的歌（一天后过期，可重建） */
   missingFiles: 'msp-missing-files',
+  /** 这台设备上次停在哪首歌的哪一秒（重新打开时接着放） */
+  resumePoint: 'msp-resume-point',
   notes: 'msp-notes',
   /* 以下四个原先散落各文件（阶段 8.5 收口）；分级清理（storageMaintenance）
      与 musicbrainz 缓存清理从此能看到同一份清单 */

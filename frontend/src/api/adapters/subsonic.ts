@@ -500,6 +500,7 @@ export class SubsonicAdapter implements MusicServerAdapter {
       genre: s.genre ? String(s.genre) : undefined,
       playCount: s.playCount ? Number(s.playCount) : undefined,
       starred: !!s.starred,
+      addedAt: s.created ? (Date.parse(String(s.created)) || undefined) : undefined,
       userRating: s.userRating ? Number(s.userRating) : undefined,
       path: s.path ? String(s.path) : undefined,
       suffix: s.suffix ? String(s.suffix) : undefined,
@@ -522,6 +523,7 @@ export class SubsonicAdapter implements MusicServerAdapter {
       genre: a.genre ? String(a.genre) : undefined,
       starred: !!a.starred,
       playCount: a.playCount ? Number(a.playCount) : undefined,
+      addedAt: a.created ? (Date.parse(String(a.created)) || undefined) : undefined,
       serverId: this.serverId,
     }
   }
@@ -1098,7 +1100,7 @@ export class SubsonicAdapter implements MusicServerAdapter {
   }
 
   async getPlayQueue(): Promise<{
-    songs: Song[]; currentId?: string; positionMs: number; changedBy?: string
+    songs: Song[]; currentId?: string; positionMs: number; changedBy?: string; changedAt?: number
   } | null> {
     const data = await this.request<{ playQueue?: Record<string, unknown> }>('/getPlayQueue')
     const pq = data.playQueue
@@ -1110,6 +1112,7 @@ export class SubsonicAdapter implements MusicServerAdapter {
       currentId: pq.current ? String(pq.current) : undefined,
       positionMs: numberOr(pq.position) ?? 0,
       changedBy: pq.changedBy ? String(pq.changedBy) : undefined,
+      changedAt: pq.changed ? (Date.parse(String(pq.changed)) || undefined) : undefined,
     }
   }
 

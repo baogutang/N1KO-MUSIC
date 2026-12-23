@@ -1,145 +1,111 @@
 /**
- * 专辑列表页 —— 封面墙（封面是唯一的大面积色块）
- * 大标题 + 总数；多源时一枚分段控件切换音源；无限分页「加载更多」，加载中显示封面形骨架块
+ * 曲库 · 专辑：封面墙，能按名称、歌手、年份排。
  *
- * 多源（PLAN 2.4）：只列声明 libraryBrowse 的音源；多个可浏览源时页头
- * 出现源切换（?src=）——浏览的是「选中的那一个源」而不是跨源拼接，
- * 专辑墙跨源混排需要先解决排序与去重语义，留给聚合视图迭代。
+ * 两件事让它看起来像一柜唱片而不是一堆单曲：服务器拆成几条的同一张合成一张；
+ * 只有一首歌的专辑太多时先收起来，一个开关就能全摆出来。
  */
 
-import { useSearchParams } from 'react-router-dom'
-import { motion } from 'motion/react'
-import { cn } from '@/lib/utils'
-import { SPRING_SNAPPY } from '@/lib/motion'
+import { useMemo } from 'react'
+import { useAllAlbums } from '@/hooks/useWholeLibrary'
+import { useLibrarySource } from '@/hooks/useLibrarySource'
 import { AlbumCard } from '@/components/music/AlbumCard'
-import { CoverGrid } from '@/components/common/CoverCard'
-import { useAlbumsInfinite } from '@/hooks/useServerQueries'
-import { useBrowseSource } from '@/hooks/useSourceQueries'
-import { SourceBadge } from '@/components/sources/SourceBadge'
-import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ErrorState } from '@/components/common/ErrorState'
+import { LetterWall } from '@/components/library/LetterWall'
+import { LibraryHeader } from '@/components/library/LibraryHeader'
+import { LibraryTools, useLibraryFilter } from '@/components/library/LibraryTools'
+import { WallSkeleton } from '@/components/library/WallSkeleton'
+import { Toggle } from '@/components/settings/primitives'
+import {
+  addedDatesAreUsable, mergeAlbums, viewAlbums, type AlbumGroup, type AlbumSort,
+} from '@/services/libraryIndex'
+import { useLibraryViewStore } from '@/store/libraryViewStore'
 import { useT } from '@/i18n'
-import { sourceParam } from '@/lib/sourceParam'
 
-/**
- * 分段控件的一格：看起来 36px，触点用 ::before 向上下各多出 4px（落在轨道的内边距里），凑足 44px。
- */
-const SEG_OPTION =
-  'press-pop relative isolate inline-flex h-9 flex-none items-center gap-2 whitespace-nowrap rounded-pill px-4 text-[14px] font-semibold before:absolute before:inset-x-0 before:-inset-y-1'
+const COLUMN = 148
+/** 只有一首歌的专辑超过这个比例，默认先收起来 */
+const TOO_MANY_SINGLES = 0.3
 
-/** 当前格底下托起的那块片。暗色下 surface 与轨道（ink 6%）几乎同亮（对比 1.03:1），改用 fill-2 才托得起来 */
-const SEG_PILL = 'absolute inset-0 -z-10 rounded-pill seg-pill'
-
-/** 封面形骨架：方块 + 两行图注，位置和真实卡片一致，换成真内容时版面不跳 */
-function AlbumSkeletons({ count }: { count: number }) {
-  return (
-    <>
-      {Array.from({ length: count }).map((_, i) => (
-        <div key={i} aria-hidden="true">
-          <div className="skeleton cover-frame aspect-square" />
-          <div className="skeleton mt-2.5 h-3.5 w-3/4 rounded-pill" />
-          <div className="skeleton mt-2 h-3 w-1/2 rounded-pill" />
-        </div>
-      ))}
-    </>
-  )
-}
+const groupKey = (group: AlbumGroup) => group.key
 
 export default function AlbumsPage() {
   const { t } = useT()
-  const [searchParams, setSearchParams] = useSearchParams()
-  const srcParam = sourceParam(searchParams)
-  const { available, current } = useBrowseSource(srcParam)
-  const { data, isLoading, isError, refetch, fetchNextPage, hasNextPage, isFetchingNextPage } =
-    useAlbumsInfinite(50, 'newest', current?.serverId)
+  const { source, canBrowse, serverId } = useLibrarySource()
+  const { data, isPending, isError, refetch } = useAllAlbums(serverId, { enabled: canBrowse })
+  const { query, setQuery, match } = useLibraryFilter()
+  const { albumSort, showSingles, setView } = useLibraryViewStore()
 
-  if (!current) {
-    return (
-      <div className="pt-2 regular:pt-4">
-        <h1 className="font-display text-[34px] font-bold leading-[1.05] tracking-[-0.03em] text-ink regular:text-[44px]">
-          {t('section.albums')}
-        </h1>
-        <div className="mt-8">
-          <EmptyState mascot="maodou-wave" ruled title={t('sources.noBrowseTitle')} description={t('sources.noBrowseDesc')} />
-        </div>
-      </div>
-    )
-  }
+  const groups = useMemo(() => mergeAlbums(data ?? []), [data])
+  const fuller = useMemo(() => groups.filter(g => g.songCount !== 1), [groups])
+  const singles = groups.length - fuller.length
+  const withSingles = showSingles ?? (singles <= groups.length * TOO_MANY_SINGLES || !fuller.length)
+  // 打字找的时候不藏：名字打对了却说没有，比多出几张更糟
+  const shown = withSingles || match ? groups : fuller
 
-  const albums = data?.pages.flatMap(p => p.items) ?? []
+  const datesUsable = useMemo(() => addedDatesAreUsable(groups.map(g => g.album.addedAt)), [groups])
+  const sort: AlbumSort = albumSort && (albumSort !== 'added' || datesUsable)
+    ? albumSort
+    : datesUsable ? 'added' : 'name'
+  const sections = useMemo(() => viewAlbums(shown, sort, match), [shown, sort, match])
+  // 收起来的那些另有开关写着张数，这里只数摆出来的
+  const count = sections.reduce((sum, s) => sum + s.items.length, 0)
 
-  // 计数：服务器返回精确总数时显示总数；否则显示已加载数量，有更多页时以 + 提示
-  const total = data?.pages[0]?.total
-  const countText = total != null ? String(total) : `${albums.length}${hasNextPage ? '+' : ''}`
+  const options: Array<{ value: AlbumSort; label: string }> = [
+    ...(datesUsable ? [{ value: 'added' as const, label: t('library.sortAdded') }] : []),
+    { value: 'name', label: t('library.sortName') },
+    { value: 'artist', label: t('library.sortArtist') },
+    { value: 'year', label: t('library.sortYear') },
+  ]
 
   return (
     <div className="pt-2 regular:pt-4">
-      <h1 className="font-display text-[34px] font-bold leading-[1.05] tracking-[-0.03em] text-ink regular:text-[44px]">
-        {t('section.albums')}
-      </h1>
-      {!isLoading && (
-        <p className="num mt-3 text-[14px] font-medium text-ink-3">
-          {t('album.total', { count: countText })}
-        </p>
+      <LibraryHeader
+        segment="albums"
+        source={source}
+        count={groups.length ? t('library.albumsCount', { count }) : undefined}
+      />
+      {groups.length > 0 && (
+        <LibraryTools query={query} onQuery={setQuery} sort={sort} options={options} onSort={value => setView({ albumSort: value })}>
+          {singles > 0 && fuller.length > 0 && !match && (
+            /* 开关自己带着名字给读屏听，点旁边的字也能切 */
+            <div className="flex min-h-11 items-center gap-2.5">
+              <Toggle
+                checked={withSingles}
+                onChange={checked => setView({ showSingles: checked })}
+                label={t('library.showSingles', { count: singles })}
+              />
+              <span aria-hidden="true" className="num cursor-pointer text-[14px] font-medium text-ink-2" onClick={() => setView({ showSingles: !withSingles })}>
+                {t('library.showSingles', { count: singles })}
+              </span>
+            </div>
+          )}
+        </LibraryTools>
       )}
-      {available.length > 1 && (
-        <div className="mt-6 inline-flex max-w-full overflow-x-auto rounded-pill bg-ink/[0.06] p-1 scrollbar-hide">
-          {available.map(s => {
-            const here = s.serverId === current.serverId
-            return (
-              <button
-                key={s.serverId}
-                /* 点当前项什么都不做。原来这里清空 ?src=，而 useBrowseSource 在没有
-                   ?src= 时会回落「主库或第一个可浏览源」——于是点亮着的那个选项，
-                   浏览的库会跳到另一个源去。 */
-                disabled={here}
-                onClick={() => setSearchParams({ src: s.serverId }, { replace: true })}
-                className={cn(SEG_OPTION, here ? 'cursor-default text-ink' : 'text-ink-3 hover:text-ink-2')}
-              >
-                {here && (
-                  <motion.span
-                    layoutId="albums-source"
-                    transition={SPRING_SNAPPY}
-                    aria-hidden="true"
-                    className={SEG_PILL}
-                  />
-                )}
-                <SourceBadge serverId={s.serverId} />
-                <span>{s.name}</span>
-              </button>
-            )
-          })}
-        </div>
-      )}
-
-      <div className="mt-8">
-        {isError && albums.length === 0 ? (
+      <div className="mt-6">
+        {!canBrowse ? (
+          <EmptyState mascot="maodou-wave" ruled title={t('sources.noBrowseTitle')} description={t('sources.noBrowseDesc')} />
+        ) : groups.length > 0 ? (
+          sections.length > 0 ? (
+            <LetterWall
+              // 换了排法从头画：段落全变了，留着旧的「已经画过」没有意义
+              key={sort}
+              sections={sections}
+              keyOf={groupKey}
+              minColumn={COLUMN}
+              gapX={20}
+              gapY={28}
+              caption={52}
+              render={group => <AlbumCard album={group.album} />}
+            />
+          ) : (
+            <EmptyState ruled title={t('library.noMatchTitle')} description={t('library.noMatchDesc')} />
+          )
+        ) : isError ? (
           <ErrorState retry={() => { void refetch() }} />
-        ) : isLoading ? (
-          <CoverGrid>
-            <AlbumSkeletons count={15} />
-          </CoverGrid>
+        ) : isPending ? (
+          <WallSkeleton minColumn={COLUMN} />
         ) : (
-          <>
-            <CoverGrid className="[&>*]:min-w-0">
-              {albums.map(album => (
-                <AlbumCard key={album.id} album={album} />
-              ))}
-            </CoverGrid>
-            {isFetchingNextPage && (
-              <CoverGrid className="mt-6">
-                <AlbumSkeletons count={5} />
-              </CoverGrid>
-            )}
-            {hasNextPage && !isFetchingNextPage && (
-              <div className="mt-10 flex justify-center">
-                <Button variant="secondary" onClick={() => fetchNextPage()}>
-                  {t('action.loadMore')}
-                </Button>
-              </div>
-            )}
-          </>
+          <EmptyState ruled title={t('library.emptyTitle')} description={t('library.emptyDesc')} />
         )}
       </div>
     </div>

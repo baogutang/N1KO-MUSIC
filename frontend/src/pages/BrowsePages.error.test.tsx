@@ -24,6 +24,7 @@ vi.mock('@/hooks/useServerQueries', () => ({
   useDeletePlaylist: vi.fn(() => ({ mutateAsync: vi.fn() })),
   queryKeys: { playlists: () => ['playlists'] },
 }))
+vi.mock('@/hooks/useWholeLibrary', () => ({ useAllSongs: vi.fn(() => ({ data: undefined })) }))
 vi.mock('@/hooks/useSourceQueries', async importOriginal => ({
   ...(await importOriginal<typeof import('@/hooks/useSourceQueries')>()),
   useConnectedSources: vi.fn(() => [

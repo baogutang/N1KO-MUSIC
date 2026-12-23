@@ -1,11 +1,10 @@
 /**
  * 首页的多源区块（PLAN 2.3）：
- * - MergedDailyRail：「今天听什么」——把所有来源的推荐合成一条
- * - SourceCollections：每个音源的「我的歌单 / 收藏」入口行
+ * - SourceCollections：每个音源的「我的歌单 / 收藏」入口行（两个以上音源才出现）
  * - SourceTopListsRail：榜单（只对声明 topLists 的音源出现），一排榜单封面
  * - SourceRecommendSheetsRail：推荐歌单封面书架（各源交错，卡片带音源标识）
  *
- * 四块都是「有内容才渲染」：能力未声明、加载失败、空数据都不占版面。
+ * 三块都是「有内容才渲染」：能力未声明、加载失败、空数据都不占版面。
  */
 
 import { useCallback, useMemo } from 'react'
@@ -15,25 +14,19 @@ import { useQueryClient } from '@tanstack/react-query'
 import { ImageWithFallback } from '@/components/common/ImageWithFallback'
 import { CoverCard, CoverGrid, CoverShelf } from '@/components/common/CoverCard'
 import { Button } from '@/components/ui/button'
-import { SongList } from '@/components/music/SongList'
 import { SourceBadge } from '@/components/sources/SourceBadge'
 import { SourceGroupState, groupStateStatus } from '@/components/sources/SourceGroupState'
 import type { SourceQueryGroup, TopListGroups } from '@/hooks/useSourceQueries'
-import { usePersonalizedRecommendations } from '@/hooks/usePersonalizedRecommendations'
 import {
-  interleaveRecommendations,
   useSourcePlaylists,
   useSourceRecommendSheets,
-  useSourceRecommendSongs,
   useSourceTopLists,
 } from '@/hooks/useSourceQueries'
 import { findAdapterFor } from '@/api'
 import type { Playlist } from '@/api/types'
-import { playAllInOrder, playAllShuffled } from '@/utils/playActions'
 import { useT } from '@/i18n'
-import { useTvMode } from '@/lib/tv'
 import { useTasteStore } from '@/store/tasteStore'
-import { filterRecommendable, applyRecommendationConstraints, useRecommendationConstraints, type RecommendationConstraints } from '@/services/recommendationFilters'
+import { filterRecommendable, applyRecommendationConstraints, type RecommendationConstraints } from '@/services/recommendationFilters'
 
 /**
  * 单个音源某个区块的重试：失效该源该族 query，TanStack 按挂载状态重取。
@@ -132,76 +125,6 @@ export function GroupStateRows({
   return <div className="mt-2 px-1">{rows}</div>
 }
 
-/**
- * 「今天听什么」——首页唯一的一条推荐。
- *
- * 此前这里是三条并排的东西：本区块（各插件的每日推荐）、首页另一处
- * 「为你推荐」（主库画像算出来的）、以及推荐页的「每日精选」。
- * 三者回答的是同一个问题，摆成三处只会让人问「这仨什么关系」。
- *
- * 现在合成一条：**平台算的**（网易云每日推荐、QQ 雷达）与**本地画像算的**
- * （主库的个性化候选）进同一个轮转交错，按标题+歌手去重。用户不需要知道
- * 某一首是谁算出来的——那是实现细节；他要的只是「现在放什么」。
- * 想看更多就点右上角进推荐页，那里是同一条的展开版。
- */
-export function MergedDailyRail() {
-  const { t } = useT()
-  const tv = useTvMode()
-  const retry = useRetrySourceGroup()
-  const { good: sourceGroups, loading, failed, auth } = splitGroups(useSourceRecommendSongs())
-  // 主库（NAS 等）没有 recommendSongs 这个插件扩展，它的那一份来自本地画像。
-  // 不把它算进来的话，只连 NAS 的用户在这条里永远看不到自己的歌。
-  const { data: librarySongs } = usePersonalizedRecommendations(20)
-
-  /*
-   * 约束对象参与合并（阶段 4.2 取代手写指纹）：插件源每日推荐的 queryKey
-   * 没有屏蔽指纹（10 分钟缓存），合并前过一遍 filterRecommendable。
-   * useRecommendationConstraints 随屏蔽名单**与账号会员状态**变化，
-   * 比原指纹多了 accountVip 维度（会员信息晚到时 VIP 曲也滤得掉）。
-   */
-  const constraints = useRecommendationConstraints()
-  const merged = useMemo(
-    () => interleaveRecommendations(recommendationGroupsForMerge(sourceGroups, librarySongs, constraints), 20),
-    [sourceGroups, librarySongs, constraints]
-  )
-
-  // 一个源都没成、也没有要说明的失败/过期时才整节不渲染
-  if (!merged.length && !failed.length && !loading.length && !auth.length) return null
-
-  return (
-    <section aria-labelledby="home-dailymix">
-      <div className="section-head flex-wrap">
-        <h2 id="home-dailymix" className="flex-none">{t('sources.dailyMix')}</h2>
-        {/* 窄屏：标题一行、动作一行（三个链接放得下一行）；宽一点就并到标题右边 */}
-        <div className="flex w-full flex-wrap items-center gap-x-5 gap-y-1 regular:ml-auto regular:w-auto regular:justify-end">
-          {sourceGroups.filter(g => g.data.length > 0).map(g => (
-            <SourceBadge key={g.serverId} serverId={g.serverId} withName />
-          ))}
-          <button
-            className="more -my-3 py-3"
-            onClick={() => playAllInOrder(merged, 0)}
-          >
-            {t('player.playAll')}
-          </button>
-          <button
-            className="more -my-3 py-3"
-            onClick={() => playAllShuffled(merged, 0)}
-          >
-            {t('player.shuffle')}
-          </button>
-          {/* 展开版在推荐页：同一条，只是更多、可换一批、可按来源看 */}
-          <Link className="more -my-3 py-3" to="/recommendations">
-            {t('action.viewAll')}
-          </Link>
-        </div>
-      </div>
-      {/* 电视上只摆前六首：遥控器一格一格往下走，十几行歌之后才轮到书架太远了；其余在推荐页 */}
-      <SongList songs={merged} showCover showAlbum showIndex sourceBadge maxRows={tv ? 6 : undefined} />
-      <GroupStateRows failed={failed} loading={loading} auth={auth} showLoading={!merged.length} retry={retry} family="recommend-songs" />
-    </section>
-  )
-}
-
 /** 各音源的「我的歌单 / 收藏」入口行（数量为证，入口跳分节页） */
 export function SourceCollections() {
   const { t } = useT()
@@ -210,7 +133,8 @@ export function SourceCollections() {
   /* 不再 filter 掉非成功的分组：音源失败时要看得见一行说明，
      而不是让它从「我的音乐库」里凭空消失（见 SourceGroupState 的文件头）*/
   const groups = useSourcePlaylists()
-  if (!groups.length) return null
+  // 只有一个音源时，左边的歌单和收藏就是它的，不再重复一遍
+  if (groups.length < 2) return null
 
   return (
     <section aria-labelledby="home-sources">

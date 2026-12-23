@@ -2,7 +2,7 @@
  * 外壳级快捷键：导航、侧栏、面板、快捷键表。
  * 播放相关的（空格、方向键、⌘←→ 等）在 useKeyboardShortcuts，⌘K 归 CommandPalette。
  *
- *   ⌘1 / ⌘2 / ⌘3   首页 / 推荐 / 音乐库
+ *   ⌘1 … ⌘5        首页 / 搜索 / 曲库 / 收藏 / 我的听歌
  *   ⌘F             搜索
  *   ⌘L             打开或收起正在播放（歌词）
  *   ⌘[ / ⌘]        后退 / 前进
@@ -56,8 +56,10 @@ export function useShellShortcuts(panelVisible: boolean) {
       const theme = useThemeStore.getState()
       switch (e.code) {
         case 'Digit1': return run(() => navigate('/'))
-        case 'Digit2': return run(() => navigate('/recommendations'))
+        case 'Digit2': return run(() => navigate('/search'))
         case 'Digit3': return run(() => navigate('/library'))
+        case 'Digit4': return run(() => navigate('/favorites'))
+        case 'Digit5': return run(() => navigate('/listening'))
         case 'KeyF': return run(() => navigate('/search'))
         case 'BracketLeft': return run(() => navigate(-1))
         case 'BracketRight': return run(() => navigate(1))

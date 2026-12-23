@@ -17,6 +17,8 @@ import { usePlayerStore } from '@/store/playerStore'
 interface ImageWithFallbackProps extends React.ImgHTMLAttributes<HTMLImageElement> {
   /** 占位符类型 */
   fallbackType?: 'music' | 'album' | 'artist'
+  /** 所有来源都没有图时显示它，代替默认的图标 */
+  whenMissing?: React.ReactNode
   /** 额外的占位符 CSS 类 */
   fallbackClassName?: string
   /** 自定义封面 API 参数（配置了自定义接口时并发请求）*/
@@ -59,6 +61,7 @@ export function ImageWithFallback({
   alt,
   className,
   fallbackType = 'music',
+  whenMissing,
   fallbackClassName,
   customCoverParams,
   eager = false,
@@ -163,7 +166,9 @@ export function ImageWithFallback({
   if (showPlaceholder) {
     return (
       <div ref={containerRef} className={cn(className, fallbackClassName)} aria-label={alt}>
-        <CoverPlaceholder className="w-full h-full" artist={fallbackType === 'artist'} />
+        {isVisible && whenMissing
+          ? whenMissing
+          : <CoverPlaceholder className="w-full h-full" artist={fallbackType === 'artist'} />}
       </div>
     )
   }

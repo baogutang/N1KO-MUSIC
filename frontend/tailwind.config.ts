@@ -86,7 +86,7 @@ export default {
         },
         'on-solid': c('on-solid'),
         danger: c('danger'),
-        warn: c('warn'),
+        warn: { DEFAULT: c('warn'), ink: c('warn-ink') },
         ok: c('ok'),
         wash: {
           DEFAULT: c('wash'),

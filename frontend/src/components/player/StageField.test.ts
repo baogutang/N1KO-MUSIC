@@ -31,6 +31,14 @@ describe('光场亮度档', () => {
     expect(contrastWithWhite(base(mid))).toBeGreaterThanOrEqual(7)
   })
 
+  it.each(palettes)('%s：暗场里两盏最亮的光叠在一起，最淡的歌词（七成墨）还有 4.5:1', (_, palette) => {
+    const u = paletteToUniform(palette, 'deep')
+    // 光心不会重合：第二盏照过来时按六成算
+    const bg = [0, 1, 2].map(i => tonemap(u[i] + u[3 + i] + u[6 + i] * 0.6))
+    const text = bg.map(v => 0.96 * 0.7 + v * 0.3)
+    expect((luminance(text) + 0.05) / (luminance(bg) + 0.05)).toBeGreaterThanOrEqual(4.5)
+  })
+
   it('不传档位就是原来的暗场', () => {
     expect(Array.from(paletteToUniform(HOUSE_LIGHTS))).toEqual(Array.from(paletteToUniform(HOUSE_LIGHTS, 'deep')))
   })

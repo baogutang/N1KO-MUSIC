@@ -9,15 +9,19 @@
  * 桌面听到一半出门，手机接着放。
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
+import { create } from 'zustand'
 import { usePlayerStore } from '@/store/playerStore'
 import { useServerStore } from '@/store/serverStore'
 import { getAdapter, hasAdapter } from '@/api'
 import { getAudioCurrentTime, seekHowl } from '@/hooks/useAudioEngine'
 import { checkSongFile } from '@/services/songFiles'
 import { isFileMissing } from '@/store/missingFilesStore'
+import { readResumePoint, resumeSecondsFor, saveResumePoint } from '@/services/resumePoint'
 import type { Song } from '@/api/types'
 
+/** 本机的进度记得勤一点：只写一条 localStorage，不发请求 */
+const LOCAL_SAVE_INTERVAL_MS = 5_000
 /** 写入节流：切歌/暂停都写会打爆服务器，10 秒一次足够 */
 const SAVE_INTERVAL_MS = 10_000
 /** 上报的队列上限，与服务端实现留出余量 */
@@ -28,6 +32,8 @@ export interface RemoteQueueOffer {
   currentId?: string
   positionMs: number
   changedBy?: string
+  /** 服务器上这份是什么时候存的 */
+  changedAt?: number
 }
 
 /** 位置差异小于这个值就不值得提示「从别处继续」 */
@@ -71,13 +77,27 @@ export function useQueueSync() {
   const hasPlayedRef = useRef(false)
 
   useEffect(() => {
-    // isPlaying 第一次为真，或位置真的走动过，才算「播过」
-    const unsubscribe = usePlayerStore.subscribe(state => {
-      if (!hasPlayedRef.current && (state.isPlaying || (state.currentTime ?? 0) > 1)) {
-        hasPlayedRef.current = true
-      }
+    // 只认 isPlaying：重新打开时进度条会直接停在上次的位置（resumePoint），
+    // 光看「进度大于 0」会把「只是打开了一下」当成播过，把别的设备存的进度盖掉
+    if (usePlayerStore.getState().isPlaying) hasPlayedRef.current = true
+    const saveLocal = () => {
+      const { currentSong, currentTime } = usePlayerStore.getState()
+      if (hasPlayedRef.current && currentSong) saveResumePoint(currentSong, currentTime || 0)
+    }
+    const unsubscribe = usePlayerStore.subscribe((state, prev) => {
+      if (!hasPlayedRef.current && state.isPlaying) hasPlayedRef.current = true
+      if (prev.isPlaying && !state.isPlaying) saveLocal()
     })
-    return unsubscribe
+    const timer = setInterval(() => { if (usePlayerStore.getState().isPlaying) saveLocal() }, LOCAL_SAVE_INTERVAL_MS)
+    const onHide = () => { if (document.visibilityState === 'hidden') saveLocal() }
+    document.addEventListener('visibilitychange', onHide)
+    window.addEventListener('pagehide', saveLocal)
+    return () => {
+      unsubscribe()
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', onHide)
+      window.removeEventListener('pagehide', saveLocal)
+    }
   }, [])
 
   // --- 周期性写入 ---
@@ -123,6 +143,9 @@ export function useQueueSync() {
   }, [isConnected, activeServerId])
 }
 
+/** 提示条和首页要看同一份「别处停下的那首歌」，点了、关了两边一起变 */
+export const useRemoteOfferStore = create<{ offer: RemoteQueueOffer | null }>(() => ({ offer: null }))
+
 /**
  * 启动时读取服务端队列，判断是否值得提示「从别处继续」。
  * 与写入分开：提示是一次性的 UI 决策，不该跟着播放状态反复触发。
@@ -130,13 +153,14 @@ export function useQueueSync() {
 export function useRemoteQueueOffer() {
   const activeServerId = useServerStore(s => s.activeServerId)
   const isConnected = useServerStore(s => s.isConnected)
-  const [offer, setOffer] = useState<RemoteQueueOffer | null>(null)
+  const offer = useRemoteOfferStore(s => s.offer)
   const checkedRef = useRef<string | null>(null)
 
   useEffect(() => {
     if (!isConnected || !activeServerId || !hasAdapter()) return
     if (checkedRef.current === activeServerId) return
     checkedRef.current = activeServerId
+    useRemoteOfferStore.setState({ offer: null })
 
     const adapter = getAdapter()
     if (!adapter.getPlayQueue) return
@@ -148,51 +172,77 @@ export function useRemoteQueueOffer() {
         // 停在开头几秒：没有「接着听」可言，不为它挂一条横幅
         if (remote.positionMs < MIN_RESUME_POSITION_MS) return
         const local = usePlayerStore.getState()
+        if (local.isPlaying) return
+        // 这台设备后来又听过别的：服务器上那份是更早的事，不拿旧的来打断
+        const localPoint = readResumePoint()
+        if (local.currentSong && localPoint && remote.changedAt && localPoint.at > remote.changedAt) return
         // 本地已经在放同一首且位置接近，就没有「从别处继续」这回事
         const sameSong = local.currentSong?.id === remote.currentId
-        const localMs = (local.currentTime || 0) * 1000
+        const localMs = Math.max(local.currentTime || 0, resumeSecondsFor(local.currentSong)) * 1000
         if (sameSong && Math.abs(localMs - remote.positionMs) < MIN_RESUME_POSITION_MS) return
         // 服务器存的队列里可能有文件已经没了的歌：要续的这首没了就不提，别的先摘掉
         const current = remote.songs.find(s => s.id === remote.currentId) ?? remote.songs[0]
         if (await checkSongFile(current) === 'missing' || cancelled) return
-        setOffer({ ...remote, songs: remote.songs.filter(s => s === current || !isFileMissing(s)) })
+        useRemoteOfferStore.setState({
+          offer: { ...remote, songs: remote.songs.filter(s => s === current || !isFileMissing(s)) },
+        })
       })
       .catch(() => {})
 
     return () => { cancelled = true }
   }, [isConnected, activeServerId])
 
-  const accept = useCallback(() => {
+  // 自己已经放起别的来了：不再问要不要接着别处那首
+  useEffect(() => {
     if (!offer) return
-    const index = offer.currentId
-      ? Math.max(0, offer.songs.findIndex(s => s.id === offer.currentId))
-      : 0
-    usePlayerStore.getState().playQueue(offer.songs, index)
-
-    // 定位必须走 seekHowl：store 的 seekTo 只改状态，不会移动 audio 元素，
-    // 进度条会先跳到目标位置再被 timeupdate 拉回 0，看起来就是「没生效」。
-    // 而且要等音频真的可以定位（转码流的 seekable 随缓冲增长），
-    // 所以这里等 canplay 而不是拍一个固定延时。
-    const seconds = offer.positionMs / 1000
-    if (seconds > 1) {
-      // 重试的这两秒里用户换了歌（或重新加载）：位置是上一首的，别定到新歌上
-      const version = usePlayerStore.getState().playVersion
-      let attempts = 0
-      const trySeek = () => {
-        if (usePlayerStore.getState().playVersion !== version) return
-        attempts += 1
-        seekHowl(seconds)
-        // 转码流的 seekable 随缓冲增长，一次不一定落得到位，最多重试约 2 秒
-        if (Math.abs(getAudioCurrentTime() - seconds) > 2 && attempts < 10) {
-          setTimeout(trySeek, 200)
-        }
-      }
-      setTimeout(trySeek, 300)
-    }
-    setOffer(null)
+    return usePlayerStore.subscribe(state => { if (state.isPlaying) dismissRemoteOffer() })
   }, [offer])
 
-  const dismiss = useCallback(() => setOffer(null), [])
+  return { offer, accept: acceptRemoteOffer, dismiss: dismissRemoteOffer }
+}
 
-  return { offer, accept, dismiss }
+/** 要续的那一首在这份队列里排第几 */
+export function offerIndex(offer: RemoteQueueOffer): number {
+  return offer.currentId ? Math.max(0, offer.songs.findIndex(s => s.id === offer.currentId)) : 0
+}
+
+export function dismissRemoteOffer(): void {
+  useRemoteOfferStore.setState({ offer: null })
+}
+
+/** 接过那份队列，但从里面另一首放起（首页「接下来」里点了某一首） */
+export function playRemoteOfferAt(index: number): void {
+  const { offer } = useRemoteOfferStore.getState()
+  if (!offer) return
+  usePlayerStore.getState().playQueue(offer.songs, index)
+  dismissRemoteOffer()
+}
+
+/** 把别处那份队列接过来，从上次的位置放起 */
+export function acceptRemoteOffer(): void {
+  const { offer } = useRemoteOfferStore.getState()
+  if (!offer) return
+  usePlayerStore.getState().playQueue(offer.songs, offerIndex(offer))
+
+  // 定位必须走 seekHowl：store 的 seekTo 只改状态，不会移动 audio 元素，
+  // 进度条会先跳到目标位置再被 timeupdate 拉回 0，看起来就是「没生效」。
+  // 而且要等音频真的可以定位（转码流的 seekable 随缓冲增长），
+  // 所以这里等 canplay 而不是拍一个固定延时。
+  const seconds = offer.positionMs / 1000
+  if (seconds > 1) {
+    // 重试的这两秒里用户换了歌（或重新加载）：位置是上一首的，别定到新歌上
+    const version = usePlayerStore.getState().playVersion
+    let attempts = 0
+    const trySeek = () => {
+      if (usePlayerStore.getState().playVersion !== version) return
+      attempts += 1
+      seekHowl(seconds)
+      // 转码流的 seekable 随缓冲增长，一次不一定落得到位，最多重试约 2 秒
+      if (Math.abs(getAudioCurrentTime() - seconds) > 2 && attempts < 10) {
+        setTimeout(trySeek, 200)
+      }
+    }
+    setTimeout(trySeek, 300)
+  }
+  dismissRemoteOffer()
 }

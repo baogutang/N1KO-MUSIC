@@ -84,7 +84,7 @@ void main() {
 export type StageTone = 'deep' | 'mid' | 'cover'
 
 /** 调色板 → 5 个 vec3：底色 + 四盏光（亮度压暗、饱和封顶，白字在上面始终读得清）。
- *  光的亮度封在 0.36–0.5：再亮，顶上的分段标签和歌手行就掉到 4.5:1 以下——
+ *  光的亮度封在 0.36–0.47，增益也收着：四盏光会叠在一起，再亮，没唱到的歌词（七成墨）就掉到 4.5:1 以下——
  *  要保住对比，降的是光的亮度，不是颜色的饱和。
  *  中间档整体抬亮：底色 0.40（index.css 的 --stage-mid，白字 7:1 以上），光封在 0.5–0.64、增益收一点，
  *  最亮处压过色调映射后仍在 0.55 上下 */
@@ -106,8 +106,8 @@ export function paletteToUniform(p: ArtPalette, tone: 'deep' | 'mid' = 'deep'): 
         : { l: 0.44, c: p.c2 * 0.9, h: (p.h2 + 360 - 14) % 360 }
     )
   }
-  const gains = mid ? [0.6, 0.48, 0.4, 0.34] : [0.74, 0.58, 0.48, 0.4]
-  const [lo, hi] = mid ? [0.5, 0.64] : [0.36, 0.5]
+  const gains = mid ? [0.6, 0.48, 0.4, 0.34] : [0.62, 0.48, 0.4, 0.34]
+  const [lo, hi] = mid ? [0.5, 0.64] : [0.36, 0.47]
   lights.slice(0, 4).forEach((sw, i) => {
     const rgb = oklchToRgb(Math.min(hi, Math.max(lo, sw.l)), Math.min(0.19, sw.c * 1.2), sw.h)
     out.set(rgb.map(v => v * gains[i]), 3 + i * 3)

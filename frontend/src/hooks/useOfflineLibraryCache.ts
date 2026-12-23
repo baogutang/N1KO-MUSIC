@@ -36,6 +36,8 @@ const CACHEABLE = new Set(['albums', 'artists', 'playlists', 'starred', 'genres'
  */
 function categoryOf(queryKey: readonly unknown[]): string | null {
   const category = queryKey[1]
+  // 歌只留「全部歌曲」那一份（曲库页要用）；随机曲目、单曲详情这类不留
+  if (category === 'songs' && queryKey[2] === 'all') return category
   return typeof category === 'string' && CACHEABLE.has(category) ? category : null
 }
 

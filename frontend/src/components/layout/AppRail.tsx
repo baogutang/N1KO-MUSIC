@@ -3,7 +3,7 @@
  *
  * iPhone Duo 展开、iPad 竖屏、iPad 半屏分屏落在这一档：横向放不下侧栏，
  * 但底部标签栏会把纵向空间切掉一截。参考 QQ 音乐在 Duo 上的做法，导航竖排在左侧，
- * 播放控制仍留在底部。四个一级入口在上，设置沉到底。
+ * 播放控制仍留在底部。五个一级入口在上，设置沉到底。
  */
 
 import { NavLink, useLocation } from 'react-router-dom'

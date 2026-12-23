@@ -19,9 +19,10 @@ const GROUPS: Array<[string, Array<[string, string]>]> = [
   ]],
   ['shortcuts.groupGo', [
     ['nav.home', '⌘ 1'],
-    ['nav.recommendations', '⌘ 2'],
+    ['nav.search', '⌘ 2'],
     ['nav.library', '⌘ 3'],
-    ['nav.search', '⌘ F'],
+    ['nav.favorites', '⌘ 4'],
+    ['nav.listening', '⌘ 5'],
     ['shortcuts.palette', '⌘ K'],
     ['action.back', '⌘ ['],
     ['action.forward', '⌘ ]'],

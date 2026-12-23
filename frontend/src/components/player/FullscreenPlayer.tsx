@@ -127,7 +127,7 @@ const LYRIC_SCALE_SIDE = 1.75
 /** 开关类按下是青柠；收藏按下只是亮白（叶绿 / 青柠只给播放、进度和「当前」） */
 const softBtn = `${softBtnBase} aria-pressed:text-leaf`
 
-/** 舞台上的圆形工具键（收起、更多、黑胶）：一枚半透明的玻璃小圆 */
+/** 舞台上的圆形工具键（更多）：一枚半透明的玻璃小圆 */
 const chipBtn =
   'press-pop grid h-11 w-11 flex-none place-items-center rounded-pill bg-ink/[0.1] text-ink ' +
   'shadow-hair hover:bg-ink/[0.16] aria-pressed:bg-ink/[0.2]'
@@ -418,19 +418,16 @@ export function FullscreenPlayer({ onExited }: { onExited?: () => void } = {}) {
     () => (immersive ? coverField(artPalette, layout === 'landscape' ? 'side' : 'top') : null),
     [immersive, artPalette, layout],
   )
-  const inkTarget = `${cover?.ink ?? 'light'}:${cover?.footInk ?? 'light'}`
-  const [inkPair, setInkPair] = useState(inkTarget)
+  const inkTarget: StageInk = cover?.ink ?? 'light'
+  const [ink, setInk] = useState(inkTarget)
   useEffect(() => {
     if (prefersReducedMotion()) {
-      setInkPair(inkTarget)
+      setInk(inkTarget)
       return
     }
-    const id = window.setTimeout(() => setInkPair(inkTarget), 400)
+    const id = window.setTimeout(() => setInk(inkTarget), 400)
     return () => window.clearTimeout(id)
   }, [inkTarget])
-  const [ink, footInk] = inkPair.split(':') as [StageInk, StageInk]
-  /** 底下进度与控制那一带自己的文字深浅：封面上浅下深（或反过来）时和上面不一样 */
-  const footInkClass = cover ? (footInk === 'dark' ? 'stage-ink-dark' : 'stage-ink-light') : undefined
   const toggleStar = useToggleStar()
   const caps = useSourceCapabilities()
   const canFavoriteCurrent = sourceSupportsFavorites(caps, currentSong?.serverId)
@@ -880,7 +877,7 @@ export function FullscreenPlayer({ onExited }: { onExited?: () => void } = {}) {
       className={cn(
         'inline-flex flex-none gap-0.5 rounded-pill bg-ink/[0.1] p-1 shadow-hair',
         // 压在大封面上：白底的封面上白色的薄片看不见，垫一层暗的
-        immersive && 'bg-stage-deep/[0.3]',
+        immersive && 'bg-stage-deep/[0.6]',
         centered ? 'self-center' : 'self-start'
       )}
     >
@@ -893,7 +890,7 @@ export function FullscreenPlayer({ onExited }: { onExited?: () => void } = {}) {
             aria-selected={on}
             onClick={() => { if (!on) haptic('selection'); setMobileView(view) }}
             className={cn(
-              'relative isolate h-9 rounded-pill px-4 text-[13.5px] font-semibold transition-colors duration-2',
+              'relative isolate h-9 rounded-pill px-3 text-[13.5px] regular:px-4 font-semibold transition-colors duration-2',
               on ? 'text-ink' : 'text-ink-2 hover:text-ink'
             )}
           >
@@ -1000,12 +997,13 @@ export function FullscreenPlayer({ onExited }: { onExited?: () => void } = {}) {
     </DropdownMenuContent>
   )
 
-  /** 顶栏的圆钮：压在沉浸的大封面上时同样垫一层暗的 */
-  const chip = cn(chipBtn, immersive && 'bg-stage-deep/[0.3] hover:bg-stage-deep/[0.42]')
+  /** 顶栏的圆钮：压在沉浸的大封面上时和「收起」一样垫实底，不然浅色封面上看不见 */
+  const chip = cn(chipBtn, immersive && 'bg-stage-deep/[0.72] text-stage-ink hover:bg-stage-deep/[0.84]')
 
   const header = (
     <header
-      className={cn('relative z-10 flex flex-none items-center gap-2 px-4 pb-2 regular:px-6', cover && 'stage-ink-light')}
+      // 两边等宽，中间的切换始终在正中；手机太窄摆不下时自动让一让
+      className={cn('relative z-10 grid flex-none grid-cols-[1fr_auto_1fr] items-center gap-2 px-4 pb-2 regular:px-6', cover && 'stage-ink-light')}
       style={{ paddingTop: needsTrafficLightInset ? 40 : 'calc(env(safe-area-inset-top) + 10px)' }}
       data-fs-reveal=""
       {...dragHandlers}
@@ -1014,16 +1012,17 @@ export function FullscreenPlayer({ onExited }: { onExited?: () => void } = {}) {
       {(layout === 'stack' || layout === 'portrait') && (
         <span aria-hidden="true" className="absolute left-1/2 top-[calc(env(safe-area-inset-top)+4px)] h-[5px] w-9 -translate-x-1/2 rounded-pill bg-ink/30" />
       )}
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <button onClick={toggleFullscreen} aria-label={t('player.collapse')} className={chip}>
-            <CaretDown size={20} weight="bold" />
-          </button>
-        </TooltipTrigger>
-        <TooltipContent side="bottom">{t('player.collapse')}</TooltipContent>
-      </Tooltip>
+      {/* 带字、垫着实底：不管压在多亮的封面上都看得见，也不用猜那个箭头是干什么的 */}
+      <button
+        onClick={toggleFullscreen}
+        aria-label={t('player.collapse')}
+        className="press-pop inline-flex h-11 flex-none items-center gap-1 justify-self-start rounded-pill bg-stage-deep/[0.72] pl-3 pr-4 text-[15px] font-semibold text-stage-ink ring-1 ring-inset ring-stage-ink/[0.22] backdrop-blur-xl hover:bg-stage-deep/[0.84]"
+      >
+        <CaretDown size={18} weight="bold" />
+        {t('player.collapseShort')}
+      </button>
 
-      <div className="min-w-0 flex-1 text-center">
+      <div className="min-w-0 text-center">
         {/* 一列的排法：顶栏中间是封面 / 歌词 / 接下来的切换。
             横屏不放居中的东西：右栏的分段标签已经是那一栏的中轴，顶栏再居中一行就有两条轴 */}
         {layout === 'stack' || layout === 'portrait' ? viewTabs(['cover', 'lyrics', 'queue'], 'stack', true) : null}
@@ -1032,7 +1031,7 @@ export function FullscreenPlayer({ onExited }: { onExited?: () => void } = {}) {
 
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <button aria-label={t('action.more')} className={chip}>
+          <button aria-label={t('action.more')} className={cn(chip, 'justify-self-end')}>
             <DotsThree size={22} weight="bold" />
           </button>
         </DropdownMenuTrigger>
@@ -1079,8 +1078,8 @@ export function FullscreenPlayer({ onExited }: { onExited?: () => void } = {}) {
             </div>
           )}
         </div>
-        {mobileView === 'cover' && <div className={cn('flex-none', tall ? 'pt-8' : 'pt-5', footInkClass)}>{titleBlock(tall ? 'lg' : 'md')}</div>}
-        <div className={cn('flex flex-none flex-col pt-6', tall ? 'gap-5' : 'gap-4', footInkClass)} data-fs-reveal="">
+        {mobileView === 'cover' && <div className={cn('flex-none', tall ? 'pt-8' : 'pt-5')}>{titleBlock(tall ? 'lg' : 'md')}</div>}
+        <div className={cn('flex flex-none flex-col pt-6', tall ? 'gap-5' : 'gap-4')} data-fs-reveal="">
           <FSProgressBar />
           {tall && quality}
           {transport(false)}
@@ -1138,7 +1137,7 @@ export function FullscreenPlayer({ onExited }: { onExited?: () => void } = {}) {
             </div>
           </div>
         </div>
-        <div className={cn('flex flex-none flex-col px-10 wide:px-16', short ? 'pt-1' : 'gap-1 pt-3', footInkClass)} data-fs-reveal="">
+        <div className={cn('flex flex-none flex-col px-10 wide:px-16', short ? 'pt-1' : 'gap-1 pt-3')} data-fs-reveal="">
           <FSProgressBar />
           <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,440px)_minmax(0,1fr)] items-center gap-4">
             <p className="flex min-w-0 gap-3 truncate text-[12.5px] font-medium text-ink-3">
@@ -1407,13 +1406,14 @@ export function FullscreenPlayer({ onExited }: { onExited?: () => void } = {}) {
           className={cn(
             'pointer-events-none absolute inset-0 transition-opacity duration-5 ease-smooth',
             cover ? 'stage-cover-wash' : 'bg-stage-mid',
-            artDim ? 'opacity-70' : 'opacity-0',
+            artDim ? 'opacity-[0.86]' : 'opacity-0',
           )}
         />
       )}
-      {/* 顶栏的圆钮压在封面上：上沿压暗一档。横屏的封面色场不压——圆钮自己垫着底，压了反而把封面顶上和右栏的歌名一起弄脏 */}
+      {/* 上沿压暗一档，给系统状态栏的白字垫底；按钮自己有实底，不用再往下罩——罩长了会把歌名那一行弄脏。
+          横屏的封面色场不压：右栏的歌名就在顶上 */}
       {!(side && cover) && (
-        <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-36 bg-gradient-to-b from-stage-deep/40 to-stage-deep/0" />
+        <div aria-hidden="true" className={cn('pointer-events-none absolute inset-x-0 top-0 bg-gradient-to-b from-stage-deep/40 to-stage-deep/0', cover ? 'h-24' : 'h-36')} />
       )}
     </>
   )

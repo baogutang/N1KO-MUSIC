@@ -34,6 +34,7 @@ import { useSettingsStore, QUALITY_MAX_BITRATE, type AudioQuality } from '@/stor
 import { getAdapterFor, hasAdapterFor } from '@/api'
 import { describeError, pluginErrorCode } from '@/services/errors'
 import { checkSongFile } from '@/services/songFiles'
+import { resumeSecondsFor } from '@/services/resumePoint'
 import { useMissingFilesStore } from '@/store/missingFilesStore'
 import { collectSourceRefs, resolveSourceOrder } from '@/hooks/useSourceQueries'
 import { bestMatchFor } from '@/plugins/match'
@@ -952,6 +953,8 @@ export function useAudioEngine() {
      * 记录切换前的播放位置，加载后保位续播，不应从头重播
      */
     let qualitySwitchResumeAt: number | null = null
+    /** 上面那个位置是「重新打开 App 接着上次」带来的，不是切换音质 */
+    let resumedAtStartup = false
 
     /*
      * 音质降级阶梯（阶段 5 / F14）：插件源上 denied 多半是「这一档要会员」，
@@ -1025,7 +1028,7 @@ export function useAudioEngine() {
         const failureClass = classifyStreamFailure(code, detail)
         const denied = failureClass === 'denied'
         // 音质切换途中失败不算跳歌场景：保持停在原处的原语义
-        if (qualitySwitchResumeAt !== null) {
+        if (qualitySwitchResumeAt !== null && !resumedAtStartup) {
           // 把 isPlaying 收回来：元素还握着旧流，但加载目标已经失败，
           // 按钮停在「播放中」是在撒谎；收回后用户按播放可从旧流续听
           needsReloadOnPlay = true
@@ -2137,6 +2140,15 @@ export function useAudioEngine() {
       preloadEl.pause()
       preloadEl.removeAttribute('src')
       preloadEl.load()
+    }
+
+    // 刚打开 App、装回来的还是上次那首（没有在放）：从上次停下的地方接着，不回到 0:00
+    if (isFirstPlay && !usePlayerStore.getState().isPlaying) {
+      const seconds = resumeSecondsFor(activeSong)
+      if (seconds > 0) {
+        qualitySwitchResumeAt = seconds
+        resumedAtStartup = true
+      }
     }
 
     if (!isFirstPlay && loadedKey) {

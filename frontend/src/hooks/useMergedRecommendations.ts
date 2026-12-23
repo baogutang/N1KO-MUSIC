@@ -3,6 +3,7 @@
  * 按曲目自己的来源分组（交错去重由调用方做）。为你推荐页和横屏正在播放的卡片叠用的是同一份。
  */
 import { useMemo } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { recommendationGroupsForMerge, splitGroups } from '@/components/sources/SourceShelves'
 import { usePersonalizedRecommendations } from '@/hooks/usePersonalizedRecommendations'
 import { useSourceRecommendSongs } from '@/hooks/useSourceQueries'
@@ -15,7 +16,7 @@ import { useRecommendationConstraints } from '@/services/recommendationFilters'
  * （usePersonalizedRecommendations 会去别的源取随机/收藏），按产出方分组
  * 会把它们统统错标成主库，来源筛选就跟着错。
  *
- * 合并前过 recommendationGroupsForMerge（与首页 MergedDailyRail 同一条）：
+ * 合并前过 recommendationGroupsForMerge（首页「今天听什么」也走这里）：
  * 插件源的每日推荐 queryKey 不含屏蔽指纹（10 分钟缓存），不过滤的话
  * 屏蔽了某个歌手，这页在缓存期内照样推他。失败/登录过期的源不再被
  * 静默丢掉——拆出来交给 GroupStateRows 占一行（复核 F1）。
@@ -25,6 +26,15 @@ export function useMergedRecommendations(size: number) {
   const { good, loading, failed, auth } = splitGroups(sourceGroups)
   const { data: librarySongs, isFetching, refresh } = usePersonalizedRecommendations(size)
   const constraints = useRecommendationConstraints()
+  const queryClient = useQueryClient()
+
+  function newBatch() {
+    // 本地画像有「批次」概念，推进一格就能换一批
+    refresh()
+    // 插件源的每日推荐没有批次，只能请它重取（网易云的日推每天固定，
+    // QQ 的雷达每次都不同——两种都由源自己决定，我们只负责不吃缓存）
+    void queryClient.invalidateQueries({ predicate: q => q.queryKey[1] === 'recommend-songs' })
+  }
 
   const grouped = useMemo(
     () => recommendationGroupsForMerge(good, librarySongs, constraints),
@@ -35,7 +45,8 @@ export function useMergedRecommendations(size: number) {
 
   return {
     grouped,
-    refresh,
+    /** 换一批 */
+    newBatch,
     failed,
     loading,
     auth,

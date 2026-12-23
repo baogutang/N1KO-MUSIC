@@ -13,9 +13,14 @@ import { act } from 'react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import type { ArtistDetail, Song } from '@/api/types'
 
-const { useArtistDetail } = vi.hoisted(() => ({ useArtistDetail: vi.fn() }))
+const { useArtistDetail, useAllSongs } = vi.hoisted(() => ({
+  useArtistDetail: vi.fn(),
+  useAllSongs: vi.fn((): { data?: Song[] } => ({ data: undefined })),
+}))
 
 vi.mock('@/hooks/useServerQueries', () => ({ useArtistDetail }))
+vi.mock('@/hooks/useSourceQueries', () => ({ useSourceCapabilities: () => ({}) }))
+vi.mock('@/hooks/useWholeLibrary', () => ({ useAllSongs }))
 vi.mock('@/api', () => ({
   findAdapterFor: vi.fn(() => null),
   getAdapterFor: vi.fn(),
@@ -108,6 +113,22 @@ describe('歌手页：热门歌曲', () => {
     expect(document.body.textContent).toMatch(/热门歌曲|Top songs/)
     const lists = document.querySelectorAll('[data-testid="songs"]')
     expect(lists[0].querySelectorAll('li')).toHaveLength(5)
+  })
+})
+
+describe('歌手页：和别人合唱的', () => {
+  it('从全部歌曲里找出署名里有这个人的，自己那份里已经有的不重复', () => {
+    useArtistDetail.mockReturnValue({ data: artistWith({ songs: [song(1)] }), isLoading: false })
+    useAllSongs.mockReturnValue({ data: [
+      { ...song(1), artist: '歌手甲' },
+      { ...song(2), artist: '歌手乙 • 歌手甲', title: '合唱' },
+      { ...song(3), artist: '歌手乙' },
+    ] })
+    mount()
+    expect(document.body.textContent).toMatch(/和别人合唱的|With other artists/)
+    const lists = [...document.querySelectorAll('[data-testid="songs"]')].map(l => l.textContent)
+    expect(lists).toContain('合唱')
+    useAllSongs.mockReturnValue({ data: undefined })
   })
 })
 

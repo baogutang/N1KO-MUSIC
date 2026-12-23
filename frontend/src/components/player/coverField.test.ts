@@ -1,10 +1,11 @@
 /**
- * 沉浸样式的封面色场（coverField）：三段底色保留封面的真实明暗，文字深浅按所在那一段的底色定。
- * 对比度按 WCAG 的式子算：深色字 / 浅色字压在各自那一段上都要够得着大字的 3:1。
+ * 沉浸样式的封面色场（coverField）：整张封面归到深底或浅底，文字跟着换。
+ * 对比度按 WCAG 的式子算：最淡的那几行歌词压在任何一段上也要有 4.5:1。
  */
 import { describe, expect, it } from 'vitest'
 import { bandStops, coverField, rgbCss } from './coverField'
 import { fieldUniform } from './StageField'
+import { LYRIC_NEXT, LYRIC_PAST } from './lyricTone'
 import { HOUSE_LIGHTS, bandsFromPixels, type ArtBands, type ArtPalette, type ArtSwatch } from '@/services/artLight'
 import { oklchToRgb } from '@/lib/oklch'
 
@@ -15,6 +16,10 @@ const contrast = (a: number[], b: number[]) => {
   return (hi + 0.05) / (lo + 0.05)
 }
 const INK = { dark: oklchToRgb(0.19, 0.02, 127), light: oklchToRgb(0.97, 0.006, 127) }
+
+/** 透明度 a 的字压在底色上实际是什么颜色 */
+const over = (ink: number[], base: number[], a: number) => ink.map((v, i) => v * a + base[i] * (1 - a))
+const FAINTEST = Math.min(...LYRIC_NEXT, ...LYRIC_PAST)
 
 const same = (top: ArtSwatch, mid: ArtSwatch, bot: ArtSwatch): ArtBands => ({ left: [top, mid, bot], right: [top, mid, bot] })
 const withBands = (bands: ArtBands): ArtPalette => ({ ...HOUSE_LIGHTS, bands })
@@ -31,35 +36,36 @@ describe('封面色场', () => {
     expect(fieldUniform(HOUSE_LIGHTS, 'cover').flat).toBe(0)
   })
 
-  it('上浅下深的封面：歌名歌词用深色字，底下的控制用浅色字', () => {
+  it('上浅下深的封面：铺成深底，从上到下都是浅色字', () => {
     const f = coverField(SUNLIT, 'side')!
-    expect(f.ink).toBe('dark')
-    expect(f.footInk).toBe('light')
-    expect(contrast(f.bases[0], INK.dark), '歌名压在上段').toBeGreaterThanOrEqual(4.5)
-    expect(contrast(f.bases[2], INK.light), '控制压在下段').toBeGreaterThanOrEqual(4.5)
+    expect(f.ink).toBe('light')
+    for (const base of f.bases) expect(contrast(base, INK.light)).toBeGreaterThanOrEqual(9)
+    expect(luminance(f.bases[0]), '上段仍然比下段亮，看得出是这张封面').toBeGreaterThan(luminance(f.bases[2]))
   })
 
-  it('暗的封面：全是浅色字；纸白的封面：全是深色字，而且底色不会亮到刺眼', () => {
-    const night = coverField(NIGHT, 'side')!
-    expect([night.ink, night.footInk]).toEqual(['light', 'light'])
-    expect(contrast(night.bases[0], INK.light)).toBeGreaterThanOrEqual(7)
-
+  it('暗的封面：浅色字；纸白的封面：深色字，而且底色不会亮到刺眼', () => {
+    expect(coverField(NIGHT, 'side')!.ink).toBe('light')
     const paper = coverField(PAPER, 'top')!
-    expect([paper.ink, paper.footInk]).toEqual(['dark', 'dark'])
-    expect(luminance(paper.bases[0]), '亮度封顶，不是一片纯白').toBeLessThan(0.62)
-    expect(contrast(paper.bases[2], INK.dark)).toBeGreaterThanOrEqual(7)
+    expect(paper.ink).toBe('dark')
+    expect(luminance(paper.bases[0]), '亮度封顶，不是一片纯白').toBeLessThan(0.72)
+    expect(contrast(paper.bases[2], INK.dark)).toBeGreaterThanOrEqual(9)
   })
 
-  it.each([0.2, 0.3, 0.4, 0.5, 0.55, 0.6, 0.65, 0.7, 0.8, 0.9])('中性灰 L=%s：选出来的字在自己那一段上至少 3:1', l => {
-    const sw = { l, c: 0.01, h: 100 }
-    const f = coverField(withBands(same(sw, sw, sw)), 'side')!
-    expect(contrast(f.bases[0], INK[f.ink])).toBeGreaterThanOrEqual(3)
-    expect(contrast(f.bases[2], INK[f.footInk])).toBeGreaterThanOrEqual(3)
+  it.each([0.05, 0.2, 0.3, 0.4, 0.5, 0.55, 0.6, 0.65, 0.7, 0.8, 0.9, 1])('亮度 %s 的封面，不管什么颜色：最淡的那行歌词也有 4.5:1', l => {
+    for (const h of [30, 90, 145, 200, 265, 330]) {
+      for (const c of [0, 0.08, 0.2]) {
+        const sw = { l, c, h }
+        const f = coverField(withBands(same(sw, sw, sw)), 'side')!
+        for (const base of f.bases) {
+          expect(contrast(base, over(INK[f.ink], base, FAINTEST)), `L ${l} C ${c} H ${h}`).toBeGreaterThanOrEqual(4.5)
+        }
+      }
+    }
   })
 
   it('横屏右半边的权重大（封面右缘要融进背景），竖屏左右一样重', () => {
-    const left = { l: 0.3, c: 0.02, h: 30 }
-    const right = { l: 0.7, c: 0.02, h: 30 }
+    const left = { l: 0.15, c: 0.02, h: 30 }
+    const right = { l: 0.45, c: 0.02, h: 30 }
     const p = withBands({ left: [left, left, left], right: [right, right, right] })
     const side = luminance(coverField(p, 'side')!.bases[0])
     const top = luminance(coverField(p, 'top')!.bases[0])

@@ -13,7 +13,6 @@ import { useEffect, useRef } from 'react'
 import { useLocation, useNavigationType } from 'react-router-dom'
 import { STORAGE_KEYS } from '@/services/storageKeys'
 
-STORAGE_KEYS.scrollMemory
 /** 记住多少个历史条目——远超正常的后退深度，又不至于把 sessionStorage 撑爆 */
 const MAX_ENTRIES = 60
 /** 内容异步到位，还原要在这个窗口内反复守住目标位置 */
@@ -47,7 +46,9 @@ export function useScrollMemory(getScrollElement: () => HTMLElement | null): voi
   const navigationType = useNavigationType()
   const positionsRef = useRef<Positions>(readPositions())
   /** 当前条目的 key，卸载/切换前用它落盘 */
-  const keyRef = useRef(location.key)
+  // 整页打开时 key 一律是 'default'，不带上路径的话，在一页记下的位置会用到另一页上
+  const entryKey = location.key === 'default' ? `default:${location.pathname}` : location.key
+  const keyRef = useRef(entryKey)
 
   /**
    * 记录滚动。
@@ -60,7 +61,7 @@ export function useScrollMemory(getScrollElement: () => HTMLElement | null): voi
   useEffect(() => {
     const el = getScrollElement()
     if (!el) return
-    keyRef.current = location.key
+    keyRef.current = entryKey
 
     const onScroll = () => {
       positionsRef.current[keyRef.current] = el.scrollTop
@@ -74,7 +75,7 @@ export function useScrollMemory(getScrollElement: () => HTMLElement | null): voi
       }
       writePositions(positionsRef.current)
     }
-  }, [location.key, getScrollElement])
+  }, [entryKey, getScrollElement])
 
   // 还原 / 归零
   useEffect(() => {
@@ -84,11 +85,11 @@ export function useScrollMemory(getScrollElement: () => HTMLElement | null): voi
     if (navigationType !== 'POP') {
       el.scrollTop = 0
       // 新页面从头开始，同时把这条历史记录的旧位置清掉（同一个 key 会被复用）
-      delete positionsRef.current[location.key]
+      delete positionsRef.current[entryKey]
       return
     }
 
-    const target = positionsRef.current[location.key]
+    const target = positionsRef.current[entryKey]
     if (!target) {
       el.scrollTop = 0
       return
@@ -129,5 +130,5 @@ export function useScrollMemory(getScrollElement: () => HTMLElement | null): voi
         window.removeEventListener(type, abort, { capture: true })
       }
     }
-  }, [location.key, navigationType, getScrollElement])
+  }, [entryKey, navigationType, getScrollElement])
 }

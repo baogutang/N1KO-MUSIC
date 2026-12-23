@@ -1,32 +1,34 @@
 /**
- * 收听统计计算。
+ * 收听统计计算（「我的听歌」页用）。
  *
- * 从 Stats 页的内联 useMemo 抽出，一是便于测试，二是历史迁到 IndexedDB 后
- * 保留窗口大幅变长（上限 2 万条），统计口径与时间范围需要能明确表达。
+ * 与界面分开，一是便于测试，二是历史迁到 IndexedDB 后保留窗口大幅变长
+ * （上限 2 万条），统计口径与时间范围需要能明确表达。
  */
 
 import { isPlay, isQualifiedListeningEvent, type ListeningEvent } from '@/services/listeningHistory'
+import type { Song } from '@/api/types'
 import { t } from '@/i18n'
 
 /** 统计时间范围：最近 N 天，或全部历史 */
-export type StatsRange = 7 | 30 | 'all'
+export type StatsRange = 7 | 30 | 180 | 'all'
 
-/** 日历图最多渲染的柱数；全部历史也只展示最近这么多天 */
-const MAX_DAILY_BUCKETS = 30
-
-const DAY_MS = 86_400_000
+/** 按月画的图最多这么多根柱；更早的只算进总数 */
+const MAX_MONTHLY_BUCKETS = 12
 
 export interface RankedEntry {
   key: string
   title: string
   subtitle?: string
   count: number
+  /** 这一项里最近听的那首：封面、跳转、播放都从它取 */
+  song: Song
 }
 
-export interface DailyBucket {
-  label: string
-  dayStart: number
-  plays: number
+export interface TimeBucket {
+  start: number
+  /** 一根柱代表一天还是一个月 */
+  unit: 'day' | 'month'
+  seconds: number
 }
 
 export interface ListeningStats {
@@ -50,7 +52,8 @@ export interface ListeningStats {
   topSongs: RankedEntry[]
   topArtists: RankedEntry[]
   topAlbums: RankedEntry[]
-  daily: DailyBucket[]
+  /** 收听时长按时间分桶：7 / 30 天按天，更长的按月 */
+  timeline: TimeBucket[]
   /** 24 项，按本地小时统计的有效播放次数 */
   hourly: number[]
   /** 收听最集中的本地小时；无数据时为 null */
@@ -58,21 +61,64 @@ export interface ListeningStats {
 }
 
 /** 本地零点，作为按天分桶的边界（用 UTC 零点会把当天的播放记到前一天） */
-function startOfLocalDay(timestamp: number): number {
+export function startOfLocalDay(timestamp: number): number {
   const date = new Date(timestamp)
   date.setHours(0, 0, 0, 0)
   return date.getTime()
 }
 
-function rank<T>(
-  source: Map<string, { count: number; value: T }>,
-  toEntry: (key: string, value: T, count: number) => RankedEntry,
+/** 某个范围从什么时候算起；'all' 没有起点 */
+export function rangeStart(range: StatsRange, now = Date.now()): number {
+  if (range === 'all') return -Infinity
+  const day = new Date(startOfLocalDay(now))
+  // 按日历退，不按毫秒退：跨夏令时那天只有 23 或 25 小时
+  day.setDate(day.getDate() - (range - 1))
+  return day.getTime()
+}
+
+/** 事件按时间新到旧读入，先见到的就是最近那次 */
+function tally(source: Map<string, { count: number; song: Song }>, key: string, song: Song): void {
+  const existing = source.get(key)
+  if (existing) existing.count++
+  else source.set(key, { count: 1, song })
+}
+
+function rank(
+  source: Map<string, { count: number; song: Song }>,
+  text: (song: Song) => { title: string; subtitle?: string },
   limit: number
 ): RankedEntry[] {
   return Array.from(source.entries())
     .sort((a, b) => b[1].count - a[1].count)
     .slice(0, limit)
-    .map(([key, item]) => toEntry(key, item.value, item.count))
+    .map(([key, item]) => ({ key, ...text(item.song), count: item.count, song: item.song }))
+}
+
+function buildTimeline(scoped: ListeningEvent[], range: StatsRange, now: number): TimeBucket[] {
+  const buckets: TimeBucket[] = []
+  if (range === 7 || range === 30) {
+    const first = new Date(rangeStart(range, now))
+    for (let i = 0; i < range; i++) {
+      buckets.push({ start: new Date(first.getFullYear(), first.getMonth(), first.getDate() + i).getTime(), unit: 'day', seconds: 0 })
+    }
+  } else {
+    const today = new Date(now)
+    const earliest = new Date(range === 'all' ? Math.min(...scoped.map(e => e.endedAt)) : rangeStart(range, now))
+    const span = (today.getFullYear() - earliest.getFullYear()) * 12 + today.getMonth() - earliest.getMonth() + 1
+    const count = Math.min(MAX_MONTHLY_BUCKETS, Math.max(1, span))
+    for (let i = count - 1; i >= 0; i--) {
+      buckets.push({ start: new Date(today.getFullYear(), today.getMonth() - i, 1).getTime(), unit: 'month', seconds: 0 })
+    }
+  }
+  for (const event of scoped) {
+    // 从后往前找：第一根起点不晚于它的柱就是它的
+    for (let i = buckets.length - 1; i >= 0; i--) {
+      if (event.endedAt < buckets[i].start) continue
+      buckets[i].seconds += event.listenedSeconds
+      break
+    }
+  }
+  return buckets
 }
 
 export function computeListeningStats(
@@ -81,36 +127,22 @@ export function computeListeningStats(
   now = Date.now(),
   topLimit = 5
 ): ListeningStats | null {
-  const todayStart = startOfLocalDay(now)
-  const rangeStart = range === 'all' ? -Infinity : todayStart - (range - 1) * DAY_MS
-  const scoped = events.filter(event => event.endedAt >= rangeStart)
+  const from = rangeStart(range, now)
+  const scoped = events.filter(event => event.endedAt >= from)
   if (!scoped.length) return null
 
   const qualified = scoped.filter(isQualifiedListeningEvent)
 
-  const songs = new Map<string, { count: number; value: ListeningEvent['song'] }>()
-  const artists = new Map<string, { count: number; value: string }>()
-  const albums = new Map<string, { count: number; value: ListeningEvent['song'] }>()
+  const songs = new Map<string, { count: number; song: Song }>()
+  const artists = new Map<string, { count: number; song: Song }>()
+  const albums = new Map<string, { count: number; song: Song }>()
   const activeDays = new Set<number>()
   const hourly = Array.from({ length: 24 }, () => 0)
 
   for (const event of qualified) {
-    const songKey = `${event.serverId}:${event.song.id}`
-    const song = songs.get(songKey)
-    if (song) song.count++
-    else songs.set(songKey, { count: 1, value: event.song })
-
-    const artistName = event.song.artist || t('artist.unknown')
-    const artist = artists.get(artistName)
-    if (artist) artist.count++
-    else artists.set(artistName, { count: 1, value: artistName })
-
-    if (event.song.album) {
-      const albumKey = event.song.albumId ?? event.song.album
-      const album = albums.get(albumKey)
-      if (album) album.count++
-      else albums.set(albumKey, { count: 1, value: event.song })
-    }
+    tally(songs, `${event.serverId}:${event.song.id}`, event.song)
+    tally(artists, event.song.artist || t('artist.unknown'), event.song)
+    if (event.song.album) tally(albums, event.song.albumId ?? event.song.album, event.song)
 
     activeDays.add(startOfLocalDay(event.endedAt))
     hourly[new Date(event.endedAt).getHours()]++
@@ -120,24 +152,6 @@ export function computeListeningStats(
   // 口径统一（F15）：isPlay = completed 或达到阈值，拖到结尾也算
   const completed = scoped.filter(isPlay).length
   const skipped = scoped.filter(event => event.outcome === 'skipped').length
-
-  // 日历图：范围内的天数，但不超过 MAX_DAILY_BUCKETS
-  const spanDays = range === 'all'
-    ? Math.min(
-      MAX_DAILY_BUCKETS,
-      Math.floor((todayStart - startOfLocalDay(Math.min(...scoped.map(e => e.endedAt)))) / DAY_MS) + 1
-    )
-    : range
-  const daily = Array.from({ length: spanDays }, (_, index) => {
-    const dayStart = todayStart - (spanDays - 1 - index) * DAY_MS
-    const dayEnd = dayStart + DAY_MS
-    const date = new Date(dayStart)
-    return {
-      label: `${date.getMonth() + 1}/${date.getDate()}`,
-      dayStart,
-      plays: qualified.filter(event => event.endedAt >= dayStart && event.endedAt < dayEnd).length,
-    }
-  })
 
   const peakPlays = Math.max(...hourly)
   const peakHour = peakPlays > 0 ? hourly.indexOf(peakPlays) : null
@@ -153,20 +167,10 @@ export function computeListeningStats(
     activeDays: activeDays.size,
     dailyAverageSeconds: activeDays.size ? Math.round(listenedSeconds / activeDays.size) : 0,
     repeatRate: qualified.length ? (qualified.length - songs.size) / qualified.length : 0,
-    topSongs: rank(songs, (key, song, count) => ({
-      key,
-      title: song.title,
-      subtitle: song.artist,
-      count,
-    }), topLimit),
-    topArtists: rank(artists, (key, name, count) => ({ key, title: name, count }), topLimit),
-    topAlbums: rank(albums, (key, song, count) => ({
-      key,
-      title: song.album,
-      subtitle: song.artist,
-      count,
-    }), topLimit),
-    daily,
+    topSongs: rank(songs, song => ({ title: song.title, subtitle: song.artist }), topLimit),
+    topArtists: rank(artists, song => ({ title: song.artist || t('artist.unknown') }), topLimit),
+    topAlbums: rank(albums, song => ({ title: song.album, subtitle: song.artist }), topLimit),
+    timeline: buildTimeline(scoped, range, now),
     hourly,
     peakHour,
   }

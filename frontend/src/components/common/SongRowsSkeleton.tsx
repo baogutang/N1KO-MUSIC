@@ -10,10 +10,10 @@ const ARTIST_WIDTHS = ['w-[26%]', 'w-[34%]', 'w-[22%]', 'w-[30%]']
 
 export function SongRowsSkeleton({ rows }: { rows: number }) {
   return (
-    <div aria-hidden="true">
+    <div aria-hidden="true" className="-mx-3">
       {Array.from({ length: rows }).map((_, i) => (
         <div key={i} className="flex items-center gap-4 px-3 py-2">
-          <span className="skeleton h-3 w-8 flex-none rounded-pill" />
+          <span className="skeleton hidden h-3 w-8 flex-none rounded-pill regular:block" />
           <span className="skeleton h-11 w-11 flex-none rounded-[9px]" />
           <span className="flex min-w-0 flex-1 flex-col gap-2">
             <span className={`skeleton h-3.5 rounded-pill ${TITLE_WIDTHS[i % TITLE_WIDTHS.length]}`} />
@@ -22,7 +22,7 @@ export function SongRowsSkeleton({ rows }: { rows: number }) {
           <span className="hidden flex-1 wide:block">
             <span className="skeleton block h-3 w-2/5 rounded-pill" />
           </span>
-          <span className="skeleton h-3 w-10 flex-none rounded-pill" />
+          <span className="skeleton hidden h-3 w-10 flex-none rounded-pill regular:block" />
         </div>
       ))}
     </div>

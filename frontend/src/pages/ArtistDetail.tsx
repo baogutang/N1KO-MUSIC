@@ -7,15 +7,20 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { detailPath } from '@/utils/detailPath'
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
-import { Play, Shuffle, MicrophoneStage } from '@phosphor-icons/react'
+import { Play, Shuffle } from '@phosphor-icons/react'
 import { DiscographyRail, type ArtistMarginalia } from '@/components/music/DiscographyRail'
+import { SongCover } from '@/components/music/AlbumShelf'
 import { MarginNote } from '@/components/music/MarginNote'
 import { ArtistDossier } from '@/components/music/ArtistDossier'
 import { SongList } from '@/components/music/SongList'
 import { useArtistDetail } from '@/hooks/useServerQueries'
+import { useAllSongs } from '@/hooks/useWholeLibrary'
+import { useSourceCapabilities } from '@/hooks/useSourceQueries'
+import { duetsOf } from '@/services/libraryIndex'
 import { findAdapterFor, getAdapterFor } from '@/api'
 import { playAllInOrder, playAllShuffled, playAlbum } from '@/utils/playActions'
 import { artistKey } from '@/utils/songIdentity'
+import { ImageWithFallback } from '@/components/common/ImageWithFallback'
 import { ErrorState } from '@/components/common/ErrorState'
 import { DetailHero } from '@/components/common/DetailHero'
 import { Button } from '@/components/ui/button'
@@ -57,14 +62,13 @@ export default function ArtistDetailPage() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const { data: artist, isLoading } = useArtistDetail(id ?? '', sourceParam(searchParams))
+  const canBrowse = useSourceCapabilities()[artist?.serverId ?? '']?.libraryBrowse === true
+  const { data: librarySongs } = useAllSongs(artist?.serverId, { enabled: canBrowse })
   const [showAllSongs, setShowAllSongs] = useState(false)
   const [bioExpanded, setBioExpanded] = useState(false)
-  const [imgError, setImgError] = useState(false)
 
-  // 相似歌手跳转是同路由组件复用：切歌手时重置头像失败态，否则新歌手永远显示占位符；
-  // 简介的展开态同理——上一位展开了，这一位不该带着「收起」进来
+  // 相似歌手跳转是同路由组件复用：上一位展开了简介，这一位不该带着「收起」进来
   useEffect(() => {
-    setImgError(false)
     setBioExpanded(false)
   }, [artist?.id])
 
@@ -121,13 +125,17 @@ export default function ArtistDetailPage() {
     }
   }, [artist?.name, artist?.albums, serverId])
 
+  /* 和别人合唱的歌：服务器把它们记在「A,B」这样的另一位歌手名下，这一页原本看不到 */
+  const duets = useMemo(
+    () => (artist ? duetsOf(artist.name, librarySongs ?? [], [...(artist.songs ?? []), ...(artist.topSongs ?? [])]) : []),
+    [artist, librarySongs]
+  )
+
   /* 播整张专辑走共享的 playActions.playAlbum（阶段 8.7，缓存优先策略归一） */
   const handlePlayAlbum = (album: { id: string; serverId: string }) => { void playAlbum(album) }
 
   const serverImageUrl = artist?.artistImageUrl ||
     (artist?.coverArt ? (findAdapterFor(artist.serverId)?.getCoverUrl(artist.coverArt, 300) ?? undefined) : undefined)
-
-  const imageUrl = (serverImageUrl && !imgError) ? serverImageUrl : undefined
 
   // 优先使用 songs（全部歌曲），其次 topSongs
   const allSongs = artist?.songs ?? []
@@ -159,20 +167,19 @@ export default function ArtistDetailPage() {
       <DetailHero
         round
         cover={
-          imageUrl ? (
-            <img
-              src={imageUrl}
-              alt={artist.name}
-              className="h-full w-full object-cover object-top"
-              onError={() => setImgError(true)}
-            />
-          ) : (
-            <div className="grid h-full w-full place-items-center text-ink-3">
-              <MicrophoneStage className="h-1/3 w-1/3" aria-hidden="true" />
-            </div>
-          )
+          /* 没有照片就用他一首歌的封面，和曲库里的那张对得上 */
+          <ImageWithFallback
+            key={artist.id}
+            src={serverImageUrl}
+            alt={artist.name}
+            fallbackType="artist"
+            eager
+            className="h-full w-full object-cover object-top"
+            customCoverParams={{ type: 'artist', artist: artist.name }}
+            whenMissing={playableSongs[0] ? <SongCover song={playableSongs[0]} size={600} /> : undefined}
+          />
         }
-        coverUrl={imageUrl}
+        coverUrl={serverImageUrl}
         title={spaceCJK(artist.name)}
         meta={
           albumCount > 0 || allSongs.length > 0 ? (
@@ -252,6 +259,16 @@ export default function ArtistDetailPage() {
               </Button>
             </div>
           )}
+        </section>
+      )}
+
+      {duets.length > 0 && (
+        <section>
+          <div className="section-head">
+            <h2>{t('artist.duets')}</h2>
+            <span className="num text-[14px] text-ink-3">{t('song.trackTotal', { count: duets.length })}</span>
+          </div>
+          <SongList songs={duets} showCover showAlbum showIndex />
         </section>
       )}
 

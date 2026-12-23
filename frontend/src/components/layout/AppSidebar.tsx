@@ -2,7 +2,7 @@
  * 宽窗口（≥1024）的侧栏：iPadOS 式浮起的一张纸片。
  *
  * 上：品牌 + 收起键（⌃⌘S）
- * 中：发现（首页 / 推荐 / 本期 / 搜索）、音乐库的七个分类、主库上的歌单
+ * 中：五个一级入口、主库上的歌单（能把歌拖上去）
  * 下：服务器菜单、曲库范围、明暗、设置
  *
  * 收起后内容区铺满，工具栏左端出现展开键；收起状态跨会话保留（themeStore.sidebarCollapsed）。
@@ -30,7 +30,7 @@ import { prefetchRoute } from '@/routes/lazyRoutes'
 import { useT } from '@/i18n'
 import { ServerMenu } from './ServerMenu'
 import { LibraryScopeMenu } from './LibraryScopeMenu'
-import { SIDEBAR_DISCOVER, SIDEBAR_LIBRARY, isNavActive, type NavItem } from './navItems'
+import { PRIMARY_NAV, isNavActive } from './navItems'
 
 const itemCls = (active: boolean) =>
   cn(
@@ -53,13 +53,20 @@ function ActivePill({ id }: { id: string }) {
   )
 }
 
-function NavGroup({ items }: { items: NavItem[] }) {
+/** 侧栏里最多摊开几个歌单；再多的去「曲库 › 歌单」里找 */
+const SIDEBAR_PLAYLISTS = 12
+const playlistPath = (pl: Playlist) => `/playlists/${encodeURIComponent(pl.id)}`
+
+function NavGroup() {
   const { t } = useT()
   const { pathname } = useLocation()
+  const { data: playlists } = usePlaylists()
+  // 正开着的歌单就在下面那一组里：那一行自己会亮，「曲库」不跟着亮（滑动的底只有一块）
+  const onSidebarPlaylist = !!playlists?.slice(0, SIDEBAR_PLAYLISTS).some(pl => playlistPath(pl) === pathname)
   return (
     <ul className="flex flex-col gap-0.5">
-      {items.map(item => {
-        const active = isNavActive(item, pathname)
+      {PRIMARY_NAV.map(item => {
+        const active = isNavActive(item, pathname) && !(item.to === '/library' && onSidebarPlaylist)
         const Icon = item.icon
         return (
           <li key={item.to}>
@@ -138,8 +145,8 @@ function PlaylistGroup() {
     <>
       <p className="px-3 pb-1.5 pt-6 text-[13px] font-semibold text-ink-3">{t('nav.playlists')}</p>
       <ul className="flex flex-col gap-0.5">
-        {playlists.slice(0, 12).map(pl => {
-          const to = `/playlists/${encodeURIComponent(pl.id)}`
+        {playlists.slice(0, SIDEBAR_PLAYLISTS).map(pl => {
+          const to = playlistPath(pl)
           const active = pathname === to
           const cover = pl.coverArt ? findAdapterFor(pl.serverId)?.getCoverUrl(pl.coverArt, 64) ?? undefined : undefined
           return (
@@ -206,9 +213,7 @@ export function AppSidebar() {
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-3 scrollbar-hide">
-        <NavGroup items={SIDEBAR_DISCOVER} />
-        <p className="px-3 pb-1.5 pt-6 text-[13px] font-semibold text-ink-3">{t('nav.library')}</p>
-        <NavGroup items={SIDEBAR_LIBRARY} />
+        <NavGroup />
         <PlaylistGroup />
       </div>
 
