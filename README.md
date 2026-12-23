@@ -186,6 +186,8 @@ N1KO MUSIC shows up on the home screen with its own banner; it opens in a remote
 - Songs, albums, artists and playlists in one place, **virtualised** so a
   ten-thousand track library stays smooth — with an **offline metadata cache**
   so cold starts show last time's library immediately.
+- **Chinese names sorted by pinyin** — 周杰伦 lives under Z, not in a pile under
+  “#”. Slide down the letter rail to jump, or type initials (`zjl`) to find him.
 - **Liner notes** (personnel, ISRC, MusicBrainz pressing details) and a
   **spec plate** (bit depth, sample rate, codec, real bitrate).
 - **Discography rail** — an artist's records read as a career down a hairline
@@ -197,8 +199,11 @@ N1KO MUSIC shows up on the home screen with its own banner; it opens in a remote
 
 ### ✎ Yours
 
-- **《本期》 / This Issue** — every month becomes an issue on its own: cover
-  story, rankings, superlatives, first-heard. The editor's note invents nothing.
+- **Listening** — one page for what you played, how long, and what you played
+  most: rankings, longest session, first-heard artists, and the full history.
+  Songs whose file is gone from the server say so.
+- **Pick up where you stopped** — home opens on the song you left, at the second
+  you left it.
 - **Rediscover** — *on this day*, *long unplayed*, *heard once*. What you already
   loved and are quietly losing.
 - **Marginalia** — write your own note on any song, album or artist. It is the
